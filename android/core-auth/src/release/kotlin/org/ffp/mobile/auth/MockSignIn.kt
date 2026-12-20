@@ -10,6 +10,9 @@ internal object MockSignIn {
     const val defaultEndpoint = "https://mobile.ffpja.org/"
 
     @Suppress("UNUSED_PARAMETER")
+    fun credentialsHint(application: MobileApplication): String? = null
+
+    @Suppress("UNUSED_PARAMETER")
     fun localTrust(context: Context, endpoint: String): X509TrustManager? = null
 
     @Suppress("UNUSED_PARAMETER")

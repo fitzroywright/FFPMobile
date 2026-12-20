@@ -49,6 +49,8 @@ class AuthRepository @Inject constructor(
 ) {
     val mockAvailable: Boolean get() = MockSignIn.available
 
+    fun mockCredentialsHint(application: MobileApplication): String? = MockSignIn.credentialsHint(application)
+
     suspend fun clearSession() = withContext(Dispatchers.IO) {
         val saved = credentials.accessToken()
         credentials.clear()

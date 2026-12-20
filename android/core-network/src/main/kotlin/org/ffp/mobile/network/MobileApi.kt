@@ -14,10 +14,10 @@ import javax.net.ssl.X509TrustManager
 import javax.inject.Inject
 import javax.inject.Singleton
 
-enum class MobileApplication(val apiId: String, val demoLogin: String) {
-    FIELD("field-officers", "field-demo"),
-    WAREHOUSE("warehouse-operations", "warehouse-demo"),
-    SECURITY("security-post", "security-demo"),
+enum class MobileApplication(val apiId: String) {
+    FIELD("field-officers"),
+    WAREHOUSE("warehouse-operations"),
+    SECURITY("security-post"),
 }
 
 class LoginRequest(val userName: String, val password: String, val application: String)

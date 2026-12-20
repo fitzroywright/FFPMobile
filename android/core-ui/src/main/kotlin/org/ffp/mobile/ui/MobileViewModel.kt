@@ -62,6 +62,8 @@ class MobileViewModel @Inject constructor(
     private val _login = MutableStateFlow(LoginState())
     val login = _login.asStateFlow()
 
+    fun mockCredentialsHint(application: MobileApplication): String? = authentication.mockCredentialsHint(application)
+
     fun enrollTablet(application: MobileApplication) {
         if (_login.value.loading || _login.value.account != null) return
         _login.value = LoginState(loading = true)

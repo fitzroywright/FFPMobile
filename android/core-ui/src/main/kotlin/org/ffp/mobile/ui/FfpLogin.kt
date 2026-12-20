@@ -57,7 +57,7 @@ internal fun FfpLoginScaffold(
     openPreview: () -> Unit,
     onForgotPassword: () -> Unit,
     modeToggle: (() -> Unit)?,
-    mock: Boolean,
+    mockHint: String?,
     enrollTablet: (() -> Unit)?,
 ) {
     val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
@@ -93,7 +93,7 @@ internal fun FfpLoginScaffold(
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         FfpLoginForm(profile, configured, auth, onSignIn,
-                            openSettings, openPreview, onForgotPassword, modeToggle, mock, enrollTablet)
+                            openSettings, openPreview, onForgotPassword, modeToggle, mockHint, enrollTablet)
                     }
                 }
             }
@@ -104,7 +104,7 @@ internal fun FfpLoginScaffold(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 FfpLoginForm(profile, configured, auth, onSignIn,
-                    openSettings, openPreview, onForgotPassword, modeToggle, mock, enrollTablet, compact = true)
+                    openSettings, openPreview, onForgotPassword, modeToggle, mockHint, enrollTablet, compact = true)
                 FfpOfflineBanner(online)
                 FfpSyncStatus("Unavailable")
             }
@@ -159,7 +159,7 @@ internal fun FfpLoginForm(
     openPreview: () -> Unit,
     onForgotPassword: () -> Unit,
     modeToggle: (() -> Unit)?,
-    mock: Boolean,
+    mockHint: String?,
     enrollTablet: (() -> Unit)?,
     compact: Boolean = false,
 ) {
@@ -180,7 +180,7 @@ internal fun FfpLoginForm(
             attempted = false
         }
     }
-    LaunchedEffect(configured, mock) {
+    LaunchedEffect(configured, mockHint) {
         password = ""
     }
     Card(
@@ -198,10 +198,9 @@ internal fun FfpLoginForm(
             Text("Welcome", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
             Box(Modifier.width(FfpSpace.action).height(3.dp).background(FfpGold))
             Text(profile.subtitle, style = MaterialTheme.typography.titleMedium, color = FfpMuted)
-            if (mock) Text("Mock sign-in · ${profile.application.demoLogin} / demo")
-            else Text("Active Directory · FFTPJ.LOCAL")
+            Text(mockHint ?: "Active Directory · FFTPJ.LOCAL")
             if (modeToggle != null) TextButton(modeToggle, enabled = !auth.loading) {
-                Text(if (mock) "Use Active Directory" else "Use Mock sign-in")
+                Text(if (mockHint != null) "Use Active Directory" else "Use Mock sign-in")
             }
             FfpTextField(username, { username = it.take(256); showServerError = false }, "Username",
                 enabled = enabled, error = usernameError,

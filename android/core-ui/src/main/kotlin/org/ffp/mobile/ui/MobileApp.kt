@@ -75,7 +75,7 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
                         openPreview = { preview = true },
                         onForgotPassword = { passwordHelpOpen = true },
                         modeToggle = if (canMock) ({ mock = !mock }) else null,
-                        mock = mock && canMock,
+                        mockHint = if (mock && canMock) model.mockCredentialsHint(profile.application) else null,
                         enrollTablet = if (!mock) ({ model.enrollTablet(profile.application) }) else null,
                     )
                 }
