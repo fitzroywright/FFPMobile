@@ -8,10 +8,11 @@ using FFPMobile.Shared.WarehouseProtocol;
 
 namespace FFPMobile.Api;
 
-public static class WarehouseEndpoints
+public static partial class WarehouseEndpoints
 {
     public static void MapWarehouseEndpoints(this WebApplication app)
     {
+        MapInventory(app);
         var log = app.Services.GetRequiredService<ILoggerFactory>().CreateLogger("FFPMobile.Security");
         var administrators = (app.Configuration.GetSection("Devices:AdministratorAccountIds").Get<string[]>() ?? [])
             .ToHashSet(StringComparer.Ordinal);
@@ -24,6 +25,8 @@ public static class WarehouseEndpoints
             [Protocol.FieldOfficers] = AdditionalAccounts($"Applications:{Protocol.FieldOfficers}"),
             [Protocol.SecurityPost] = AdditionalAccounts($"Applications:{Protocol.SecurityPost}")
         };
+        app.MapGet("/health/bridge", async (IWarehousePermissionSource source, CancellationToken ct) =>
+            Results.Ok(new { available = await source.IsReadyAsync(ct) })).RequireRateLimiting("sessions");
         app.MapGet("/health", () => Results.Ok(new { status = "alive" }));
         app.MapGet("/health/ready", async (IAccountStore accounts, DeviceStore devices, IEnumerable<IDependencyDiagnosticProbe> probes,
             IWarehousePermissionSource permissions, CancellationToken ct) =>
@@ -31,7 +34,7 @@ public static class WarehouseEndpoints
             _ = accounts.Find("ffpmobile-readiness-probe");
             _ = devices.Find("ffpmobile-readiness-probe");
             var directory = probes.OfType<ActiveDirectoryDependencyProbe>().SingleOrDefault();
-            bool ready = directory is not null && (await directory.VerifyAsync(ct)).Passed && await permissions.IsReadyAsync(ct);
+            bool ready = directory is not null && (await directory.VerifyAsync(ct)).Passed && await permissions.IsReadyAsync(ct) && await InventoryReady(app, ct);
             return Results.Json(new { status = ready ? "ready" : "unavailable" }, statusCode: ready ? 200 : 503);
         });
 
@@ -84,7 +87,9 @@ public static class WarehouseEndpoints
 
             var session = sessions.Create(employee, device);
             log.LogInformation("{Application} session started for {AccountId} on {DeviceId}", input.Application, employee.Account.Id, device.Details.Id);
-            return Results.Ok(new EmployeeSession(session.Token, employee.Account.DisplayName, session.ExpiresAt, modules));
+            return Results.Ok(new EmployeeSession(session.Token, employee.Account.DisplayName, session.ExpiresAt, modules,
+                session.AccountId, OfflineIssuer.Issue(app.Configuration["Offline:PrivateKeyPath"],
+                    input.Application, device.Details.Id, session.AccountId, modules, session.Identity.Deadline)));
         }).RequireRateLimiting("credentials");
 
         var authenticated = app.MapGroup("/api/auth").RequireRateLimiting("sessions");
@@ -96,7 +101,7 @@ public static class WarehouseEndpoints
             var session = context.Session!;
             var account = accounts.Find(session.AccountId);
             return account is null ? Error(401, "session-expired") :
-                Results.Ok(new EmployeeSession(session.Token, account.DisplayName, session.ExpiresAt, context.Modules!));
+                Results.Ok(new EmployeeSession(session.Token, account.DisplayName, session.ExpiresAt, context.Modules!, account.Id));
         });
         authenticated.MapGet("/permissions", async (HttpRequest request, InstallationProof proof, MobileSessions sessions,
             DeviceStore devices, IWarehousePermissionSource permissions, CancellationToken ct) =>
@@ -112,7 +117,7 @@ public static class WarehouseEndpoints
             var next = sessions.Refresh(context.Session!.Token, context.Device!);
             var account = next is null ? null : accounts.Find(next.AccountId);
             return next is null || account is null ? Error(401, "session-expired") :
-                Results.Ok(new EmployeeSession(next.Token, account.DisplayName, next.ExpiresAt, context.Modules!));
+                Results.Ok(new EmployeeSession(next.Token, account.DisplayName, next.ExpiresAt, context.Modules!, account.Id));
         });
         authenticated.MapPost("/logout", (HttpRequest request, InstallationProof proof, MobileSessions sessions) =>
         {

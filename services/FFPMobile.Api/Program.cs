@@ -14,6 +14,10 @@ using Microsoft.Data.Sqlite;
 
 var builder = WebApplication.CreateBuilder(args);
 var configuration = builder.Configuration;
+builder.Logging.AddFilter("Microsoft.AspNetCore.Hosting.Diagnostics", LogLevel.Warning);
+builder.Services.AddOpenApi("inventory", options => options.ShouldInclude = d =>
+    d.RelativePath?.StartsWith("api/warehouses", StringComparison.Ordinal) == true ||
+    d.RelativePath is "api/auth/login" or "api/auth/me" or "health" or "health/ready");
 if (Environment.GetEnvironmentVariable("FFPMOBILE_CONFIG_FILE") is { Length: > 0 } privateConfiguration)
 {
     configuration.AddJsonFile(Path.GetFullPath(privateConfiguration), optional: false, reloadOnChange: false);
@@ -52,6 +56,16 @@ builder.Services.AddSingleton<EmployeeAuthentication>();
 builder.Services.AddSingleton<InstallationProof>();
 builder.Services.AddSingleton<OpaqueAccountSessions<DeviceSession>>();
 builder.Services.AddSingleton<MobileSessions>();
+builder.Services.AddSingleton<IInventoryReader>(sp => new ManagerInventoryReader(async ct =>
+{
+    if (builder.Environment.IsDevelopment())
+    {
+        var configured = configuration.GetConnectionString("FfpManager");
+        if (!string.IsNullOrWhiteSpace(configured)) return configured;
+    }
+    return await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
+        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct);
+}));
 var erp = configuration.GetSection("FfpManager");
 var field = erp.GetSection($"Applications:{Protocol.FieldOfficers}");
 var security = erp.GetSection($"Applications:{Protocol.SecurityPost}");
@@ -120,6 +134,7 @@ app.Use(async (context, next) =>
     await next(context);
 });
 app.UseRateLimiter();
+if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.MapWarehouseEndpoints();
 var mockOptions = MockAuthenticationConfiguration.Read(configuration.GetSection("Security:Mock"),
     app.Environment.EnvironmentName, "ffp-mobile-demo");

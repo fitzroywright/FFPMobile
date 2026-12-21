@@ -22,7 +22,12 @@ enum class MobileApplication(val apiId: String) {
 
 class LoginRequest(val userName: String, val password: String, val application: String)
 
+class OfflineProof(val document: String, val signature: String)
+class BridgeHealth(val available: Boolean)
+class ApiHealth(val status: String)
 class LoginResponse(
+    val accountId: String?,
+    val grant: OfflineProof?,
     val accessToken: String?,
     val displayName: String?,
     val expiresAtUtc: String?,
@@ -33,6 +38,29 @@ class DeviceRegistration(val name: String, val application: String, val publicKe
 class DeviceStatus(val id: String, val application: String, val status: Int)
 
 interface MobileApi {
+    @GET("api/warehouses")
+    suspend fun warehouses(@Header("Authorization") bearer: String): List<WarehouseOption>
+
+    @GET("api/warehouses/{warehouse}/inventory")
+    suspend fun inventory(@Header("Authorization") bearer: String, @retrofit2.http.Path("warehouse") warehouse: Long,
+        @retrofit2.http.QueryMap filters: Map<String, String>): InventoryPage
+
+    @GET("api/warehouses/{warehouse}/inventory/{item}/containers")
+    suspend fun containers(@Header("Authorization") bearer: String, @retrofit2.http.Path("warehouse") warehouse: Long,
+        @retrofit2.http.Path("item") item: Long, @retrofit2.http.Query("page") page: Int): InventoryPage
+
+    @GET("health")
+    suspend fun health(): ApiHealth
+
+    @GET("health/bridge")
+    suspend fun bridge(): BridgeHealth
+
+    @GET("api/auth/me")
+    suspend fun validate(@Header("Authorization") authorization: String): LoginResponse
+
+    @POST("api/auth/refresh")
+    suspend fun refresh(@Header("Authorization") authorization: String): LoginResponse
+
     @GET("api/devices/status")
     suspend fun deviceStatus(): DeviceStatus
 

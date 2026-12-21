@@ -19,9 +19,13 @@ android {
 }
 
 dependencies {
+    debugImplementation(libs.okhttp)
     implementation(project(":core-network"))
+    implementation(project(":core-database"))
     implementation(project(":core-security"))
     implementation(libs.retrofit)
+    implementation(libs.retrofit.gson)
+    testImplementation(libs.junit)
     implementation(libs.coroutines)
     implementation(libs.hilt)
     ksp(libs.hilt.compiler)

@@ -265,8 +265,88 @@ public sealed class WarehouseTests
             AuthenticationResult.Succeeded(Identity(loginName), new());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Inventory_rejects_revoked_device_or_expired_session(bool revoke)
+    {
+        await using var host = await Host.StartAsync();
+        using var tablet = await host.ApproveAsync();
+        host.Permissions.Modules = [WarehouseModules.InventoryReports];
+        var session = await tablet.Api.LoginAsync(Origin,"alice",Password);
+        if (revoke) Assert.Equal(HttpStatusCode.NoContent,await host.StatusAsync(tablet.Id,"Revoked"));
+        else host.Clock.Offset = TimeSpan.FromMinutes(31);
+        using var request = tablet.SignedGet("/api/warehouses/1/inventory",session.AccessToken);
+        var response = await host.Http.SendAsync(request);
+        Assert.Equal(revoke ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    private sealed class FixtureInventory : IInventoryReader
+    {
+        public bool Fail { get; set; }
+        public Task<bool> ReadyAsync(CancellationToken ct) => Task.FromResult(!Fail);
+        public Task<IReadOnlyList<WarehouseOption>> WarehousesAsync(IReadOnlyList<long> ids, CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<WarehouseOption>>(ids.Select(id => new WarehouseOption(id,"A","Store")).ToArray());
+
+        public Task<InventoryPage> ReadAsync(InventoryQuery query, CancellationToken ct)
+        {
+            if (Fail) throw new TimeoutException();
+            InventoryRow[] rows = [
+                new(12,"A","Soap","Each","Good",new(2030,1,1),3.25m,null,2m,1,4,"C1","S1"),
+                new(13,"B","Soap","Box","Damaged",null,1m,0,1m,1,5,"C2","S2")
+            ];
+            var selected = rows.Where(row => (query.Item == null || row.Id == query.Item) &&
+                (query.Unit == null || query.Unit == row.Unit) &&
+                (query.Search == null || row.Name.Contains(query.Search)) &&
+                (query.Condition == null || query.Condition == row.Condition) &&
+                (query.From == null || row.Expiry >= query.From.Value.ToDateTime(TimeOnly.MinValue))).ToList();
+            return Task.FromResult(new InventoryPage(query.Warehouse,DateTimeOffset.UtcNow,query.Page,
+                query.Size,selected.Count,selected.Skip((query.Page-1)*query.Size).Take(query.Size).ToArray()));
+        }
+    }
+
+    [Fact]
+    public async Task Signed_inventory_rechecks_warehouse_and_module_and_handles_failure()
+    {
+        await using var host = await Host.StartAsync();
+        using var tablet = await host.ApproveAsync();
+        host.Permissions.Modules = [WarehouseModules.InventoryReports];
+        var session = await tablet.Api.LoginAsync(Origin,"alice",Password);
+        async Task<HttpResponseMessage> Get(string path, string query = "")
+        {
+            using var request = tablet.SignedGet("/api/warehouses"+path,session.AccessToken);
+            request.RequestUri = new Uri(Origin,"/api/warehouses"+path+query);
+            return await host.Http.SendAsync(request);
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized,(await host.Http.GetAsync("/api/warehouses")).StatusCode);
+        Assert.Equal(1,Assert.Single((await (await Get("")).Content.ReadFromJsonAsync<WarehouseOption[]>())!).Id);
+        Assert.Equal(HttpStatusCode.Forbidden,(await Get("/2/inventory")).StatusCode);
+        Assert.Equal(HttpStatusCode.Forbidden,(await Get("/2/inventory/12/containers")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await Get("/1/inventory","?size=101")).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,(await Get("/1/inventory","?sort=invalid")).StatusCode);
+        async Task<InventoryPage> Page(string path,string query = "") =>
+            (await (await Get("/1/inventory"+path,query)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<InventoryPage>())!;
+        var second = await Page("","?page=2&size=1");
+        Assert.Equal(2,second.Total);
+        Assert.Equal("Box",Assert.Single(second.Rows).Unit);
+        var first = Assert.Single((await Page("","?search=Soap&unit=Each&condition=Good&from=2029-01-01")).Rows);
+        Assert.Equal(3.25m,first.OnHand);
+        Assert.Null(first.OnOrder);
+        Assert.Empty((await Page("","?search=Missing")).Rows);
+        Assert.Equal(12,Assert.Single((await Page("/12")).Rows).Id);
+        var line = Assert.Single((await Page("/12/containers")).Rows);
+        Assert.Equal("C1",line.Container);
+        Assert.Equal("S1",line.Serial);
+        host.Inventory.Fail = true;
+        Assert.Equal(HttpStatusCode.ServiceUnavailable,(await Get("/1/inventory")).StatusCode);
+        host.Permissions.Modules = [WarehouseModules.StockCounts];
+        Assert.Equal(HttpStatusCode.Forbidden,(await Get("/1/inventory")).StatusCode);
+    }
+
     private sealed class Permissions : IWarehousePermissionSource
     {
+        public Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<long>>([1]);
         public string[] Modules { get; set; } = [WarehouseModules.StockCounts];
         public Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity employee, CancellationToken _) =>
             Task.FromResult<IReadOnlyList<string>>(employee.AccountId == "no-warehouse" ? [] : Modules);
@@ -280,6 +360,7 @@ public sealed class WarehouseTests
         public DeviceStore Devices => app.Services.GetRequiredService<DeviceStore>();
         public Clock Clock => (Clock)app.Services.GetRequiredService<TimeProvider>();
         public MobileSessions Sessions => app.Services.GetRequiredService<MobileSessions>();
+        public FixtureInventory Inventory => (FixtureInventory)app.Services.GetRequiredService<IInventoryReader>();
         public Permissions Permissions => (Permissions)app.Services.GetRequiredService<IWarehousePermissionSource>();
 
         public static async Task<Host> StartAsync(bool allowAdministratorAsEmployee = false,
@@ -306,6 +387,7 @@ public sealed class WarehouseTests
             builder.Services.AddSingleton<OpaqueAccountSessions<DeviceSession>>();
             builder.Services.AddSingleton<MobileSessions>();
             builder.Services.AddSingleton<IWarehousePermissionSource, Permissions>();
+            builder.Services.AddSingleton<IInventoryReader>(new FixtureInventory());
             if (application is not null && applicationModule is not null)
                 builder.Services.AddKeyedSingleton<IWarehousePermissionSource>(application, new Permissions { Modules = [applicationModule] });
             var app = builder.Build();

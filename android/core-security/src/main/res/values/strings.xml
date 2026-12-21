@@ -1,0 +1,3 @@
+<resources>
+    <string name="ffp_offline_key">Offline authorization public key (Base64 SPKI)</string>
+</resources>

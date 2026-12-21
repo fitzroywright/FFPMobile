@@ -1,0 +1,102 @@
+using System.Diagnostics;
+using FFPMobile.FfpManagerBridge;
+using FFPMobile.Shared.WarehouseProtocol;
+
+namespace FFPMobile.Api;
+
+public static partial class WarehouseEndpoints
+{
+    private static async Task<bool> InventoryReady(WebApplication app, CancellationToken ct)
+    {
+        try { return await app.Services.GetRequiredService<IInventoryReader>().ReadyAsync(ct); }
+        catch (Exception) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    private static void MapInventory(WebApplication app)
+    {
+        var group = app.MapGroup("/api/warehouses").RequireRateLimiting("sessions");
+        group.AddEndpointFilter(async (ctx, next) =>
+        {
+            var http = ctx.HttpContext;
+            var services = http.RequestServices;
+            var log = services.GetRequiredService<ILoggerFactory>().CreateLogger("Warehouse.Inventory");
+            var started = Stopwatch.GetTimestamp();
+            string trace = http.TraceIdentifier;
+            http.Response.Headers["X-Correlation-ID"] = trace;
+            http.Response.Headers.CacheControl = "no-store";
+            using var deadline = CancellationTokenSource.CreateLinkedTokenSource(http.RequestAborted);
+            deadline.CancelAfter(TimeSpan.FromSeconds(17));
+            var ct = deadline.Token;
+            var phase = "authorization";
+            try
+            {
+                var source = services.GetRequiredService<IWarehousePermissionSource>();
+                var access = await AuthorizeAsync(http.Request, services.GetRequiredService<InstallationProof>(),
+                    services.GetRequiredService<MobileSessions>(), services.GetRequiredService<DeviceStore>(), source, ct);
+                if (access.Error != null)
+                {
+                    log.LogWarning("Inventory authentication or access denied {Trace} {Status}", trace,
+                        (access.Error as IStatusCodeHttpResult)?.StatusCode);
+                    return access.Error;
+                }
+                if (access.Device!.Details.Application != Protocol.Application ||
+                    !access.Modules!.Contains(WarehouseModules.InventoryReports))
+                    return Denied();
+                var ids = await source.InventoryWarehousesAsync(access.Session!.Identity.Employee, ct);
+                if (ids.Count == 0 || (http.Request.RouteValues.TryGetValue("warehouse", out var value) &&
+                    (!long.TryParse(value?.ToString(), out long id) || !ids.Contains(id)))) return Denied();
+                phase = "database";
+                http.Items[typeof(InventoryQuery)] = new Scope(ids, services.GetRequiredService<IInventoryReader>(),ct);
+                return await next(ctx);
+            }
+            catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested) { throw; }
+            catch (Exception ex)
+            {
+                log.LogWarning("Inventory failure {Trace} {Phase} {Category}", trace,phase,ex.GetType().Name);
+                return Error(503,"inventory-unavailable");
+            }
+            finally
+            {
+                log.LogInformation("Inventory response {Trace} {DurationMs}",trace,
+                    Stopwatch.GetElapsedTime(started).TotalMilliseconds);
+            }
+
+            IResult Denied()
+            {
+                log.LogWarning("Inventory scope denied {Trace}",trace);
+                return Error(403,"inventory-access-denied");
+            }
+        });
+        group.MapGet("", async (HttpContext http) =>
+        {
+            var scope = Current(http);
+            var warehouses = await scope.Reader.WarehousesAsync(scope.Ids,scope.Token);
+            return Results.Ok(warehouses);
+        }).Produces<WarehouseOption[]>();
+        group.MapGet("/{warehouse:long}/inventory", (HttpContext http,long warehouse,
+            int? page,int? size,string? search,string? unit,string? condition,DateOnly? from,DateOnly? through,
+            string? sort,long? item,bool? records) => Read(http,new(warehouse,item,false,page ?? 1,size ?? 30,
+                search,unit,condition,from,through,sort ?? "name",records ?? false))).Produces<InventoryPage>();
+        group.MapGet("/{warehouse:long}/inventory/{item:long}", (HttpContext http,long warehouse,long item) =>
+            Read(http,new(warehouse,item,false))).Produces<InventoryPage>();
+        group.MapGet("/{warehouse:long}/inventory/{item:long}/containers",
+            (HttpContext http,long warehouse,long item,int? page,int? size) =>
+                Read(http,new(warehouse,item,true,page ?? 1,size ?? 30))).Produces<InventoryPage>();
+    }
+
+    private record Scope(IReadOnlyList<long> Ids,IInventoryReader Reader,CancellationToken Token);
+    private static Scope Current(HttpContext http) => (Scope)http.Items[typeof(InventoryQuery)]!;
+
+    private static async Task<IResult> Read(HttpContext http, InventoryQuery query)
+    {
+        if (!query.Valid) return Error(400,"invalid-inventory-filter");
+        var scope = Current(http);
+        long start = Stopwatch.GetTimestamp();
+        var page = await scope.Reader.ReadAsync(query,scope.Token);
+        http.RequestServices.GetRequiredService<ILoggerFactory>().CreateLogger("Warehouse.Inventory")
+            .LogInformation("Inventory query {Trace} {DurationMs}",http.TraceIdentifier,
+                Stopwatch.GetElapsedTime(start).TotalMilliseconds);
+        return query.Item.HasValue && page.Page == 1 && page.Rows.Count == 0
+            ? Error(404,"inventory-not-found") : Results.Ok(page);
+    }
+}

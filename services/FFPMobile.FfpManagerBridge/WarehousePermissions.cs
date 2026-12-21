@@ -4,7 +4,7 @@ using System.Net.Http.Json;
 namespace FFPMobile.FfpManagerBridge;
 
 public sealed record WarehouseIdentity(string AccountId, Guid DirectoryId, Guid SubjectId);
-public sealed record EffectiveWarehousePermissions(Guid UserId, string[]? Modules);
+public sealed record EffectiveWarehousePermissions(Guid UserId, string[]? Modules, long[]? FullInventoryWarehouseIds = null);
 public sealed record FfpManagerBinding(Guid DirectoryId, Guid SubjectId, Guid UserId);
 
 public static class WarehouseModules
@@ -31,6 +31,8 @@ public static class OtherMobileModules
 public interface IWarehousePermissionSource
 {
     Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity identity, CancellationToken cancellationToken);
+    Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity, CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<long>>([]);
     Task<bool> IsReadyAsync(CancellationToken cancellationToken);
 }
 
@@ -43,22 +45,34 @@ public sealed class FfpManagerPermissionSource(
 {
     public async Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity identity, CancellationToken cancellationToken)
     {
+        var decision = await DecisionAsync(identity, cancellationToken);
+        return (supportedModules ?? WarehouseModules.All)
+            .Where(module => decision?.Modules?.Contains(module, StringComparer.Ordinal) == true).ToArray();
+    }
+
+    public async Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity, CancellationToken ct)
+    {
+        if (resource != "warehouse") return [];
+        var decision = await DecisionAsync(identity, ct);
+        if (decision?.Modules?.Contains(WarehouseModules.InventoryReports, StringComparer.Ordinal) != true) return [];
+        return decision.FullInventoryWarehouseIds?.Where(id => id > 0).Distinct().ToArray() ?? [];
+    }
+
+    private async Task<EffectiveWarehousePermissions?> DecisionAsync(WarehouseIdentity identity, CancellationToken cancellationToken)
+    {
         if (origin is null || !bindings.TryGetValue(identity.AccountId, out var binding) ||
             binding.DirectoryId != identity.DirectoryId || binding.SubjectId != identity.SubjectId || binding.UserId == Guid.Empty)
-            return [];
+            return null;
 
         var userId = binding.UserId;
         using var request = await CreateRequestAsync(HttpMethod.Post, $"/v1/{resource}/permissions", cancellationToken);
         request.Content = JsonContent.Create(new { userId, identity.DirectoryId, identity.SubjectId });
         using var response = await client.SendAsync(request, cancellationToken);
         if (response.StatusCode is System.Net.HttpStatusCode.NotFound or System.Net.HttpStatusCode.Forbidden)
-            return [];
+            return null;
         response.EnsureSuccessStatusCode();
         var decision = await response.Content.ReadFromJsonAsync<EffectiveWarehousePermissions>(cancellationToken);
-        if (decision?.UserId != userId || decision.Modules is null)
-            return [];
-        return (supportedModules ?? WarehouseModules.All)
-            .Where(module => decision.Modules.Contains(module, StringComparer.Ordinal)).ToArray();
+        return decision?.UserId == userId ? decision : null;
     }
 
     public async Task<bool> IsReadyAsync(CancellationToken cancellationToken)

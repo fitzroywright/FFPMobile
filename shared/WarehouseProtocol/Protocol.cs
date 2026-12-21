@@ -29,5 +29,6 @@ public sealed record DeviceDetails(string Id, string Name, string Application, D
 public enum DeviceStatus { PendingApproval, Approved, Suspended, Revoked }
 public sealed record SessionLogin(string UserName, string Password, string Application);
 public sealed record EmployeeSession(string AccessToken, string DisplayName, DateTimeOffset ExpiresAtUtc,
-    IReadOnlyList<string> AuthorizedModules);
+    IReadOnlyList<string> AuthorizedModules, string? AccountId = null, OfflineProof? Grant = null);
+public sealed record OfflineProof(byte[] Document, byte[] Signature);
 public sealed record ApiError(string Code);

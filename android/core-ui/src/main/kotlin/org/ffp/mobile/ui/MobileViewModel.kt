@@ -55,6 +55,7 @@ class MobileViewModel @Inject constructor(
     @ApplicationContext context: Context,
     private val settings: DeviceSettings,
     private val authentication: AuthRepository,
+    val inventory: org.ffp.mobile.auth.InventoryRepository,
 ) : ViewModel() {
     private val _endpoint = MutableStateFlow(settings.endpoint())
     val endpoint = _endpoint.asStateFlow()
@@ -123,8 +124,28 @@ class MobileViewModel @Inject constructor(
                 return@launch
             }
             _login.value = LoginState(account = account)
-            delay(Duration.between(Instant.now(), account.expiresAt).toMillis().coerceAtLeast(0))
-            if (_login.value.account === account) signOut()
+            val deadline = android.os.SystemClock.elapsedRealtime() +
+                Duration.between(Instant.now(),account.expiresAt).toMillis().coerceIn(0,28_800_000)
+            var current = account
+            while (_login.value.account === current) {
+                val remaining = minOf(Duration.between(Instant.now(),current.expiresAt).toMillis(),
+                    deadline - android.os.SystemClock.elapsedRealtime())
+                if (remaining <= 0) { signOut(); break }
+                delay(minOf(remaining,5000L))
+                if (current.offline && online.value && _login.value.account === current) {
+                    try {
+                        val updated = authentication.revalidate(current)
+                        if (_login.value.account === current) {
+                            current = updated
+                            _login.value = LoginState(account = updated)
+                        }
+                    } catch (failure: AuthenticationFeedback) {
+                        if (_login.value.account === current) _login.value = LoginState(error = failure.message)
+                    } catch (_: Exception) {
+                        kotlinx.coroutines.currentCoroutineContext().ensureActive()
+                    }
+                }
+            }
         }
     }
 
@@ -145,11 +166,11 @@ class MobileViewModel @Inject constructor(
     val online = callbackFlow {
         fun report() {
             val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
-            trySend(capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true)
+            trySend(capabilities != null)
         }
         val callback = object : ConnectivityManager.NetworkCallback() {
             override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                trySend(capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED))
+                report()
             }
             override fun onLost(network: Network) {
                 trySend(false)

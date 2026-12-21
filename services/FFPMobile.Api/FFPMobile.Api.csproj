@@ -7,6 +7,7 @@
     <CommonRoot Condition="'$(CommonRoot)' == ''">$(MSBuildThisFileDirectory)../../../Common</CommonRoot>
   </PropertyGroup>
   <ItemGroup>
+    <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="11.0.0" />
     <PackageReference Include="Microsoft.Data.Sqlite" Version="11.0.0" />
     <ProjectReference Include="$(CommonSecurityRoot)/Common.Security.csproj" />
     <ProjectReference Include="$(CommonRoot)/Common.Secrets/Common.Secrets.csproj" />

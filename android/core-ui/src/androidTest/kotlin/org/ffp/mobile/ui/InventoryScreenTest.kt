@@ -1,0 +1,83 @@
+package org.ffp.mobile.ui
+
+import android.graphics.Bitmap
+import androidx.compose.runtime.*
+import androidx.compose.ui.graphics.asAndroidBitmap
+import androidx.compose.ui.test.*
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.test.platform.app.InstrumentationRegistry
+import kotlinx.coroutines.CompletableDeferred
+import org.ffp.mobile.auth.*
+import org.ffp.mobile.network.*
+import org.junit.Assert.*
+import org.junit.Rule
+import org.junit.Test
+import java.io.File
+import java.math.BigDecimal
+import java.time.Instant
+
+class InventoryScreenTest {
+    @get:Rule val compose = createComposeRule()
+    private val account = AccountSession("Test",Instant.now().plusSeconds(600),
+        setOf("inventory-reports"), accountId = "test")
+    private val row = InventoryRow(8,"F-7","Fixture rice","kg","Good","2030-02-12",
+        BigDecimal("12.75"),null,BigDecimal.TEN,1,2,"Sample box","S-100",null)
+    private val options = listOf(WarehouseOption(1,"A","Test warehouse"),WarehouseOption(2,"B","Second"))
+    private fun capture(name: String) {
+        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"fixture-$name.png")
+            .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+    }
+
+    @Test fun inventorySelectionNavigationOfflineAndRefresh() {
+        val online = mutableStateOf(true)
+        val loaded = CompletableDeferred<Unit>()
+        val source = object : InventorySource {
+            override suspend fun read(account: AccountSession,request: InventoryRequest,online: Boolean): InventoryResult {
+                loaded.await()
+                if (request.search == "error") error("test")
+                val rows = if (request.search == "missing") emptyList() else listOf(row)
+                return InventoryResult(options,InventoryPage(request.warehouse ?: 1,"2026-01-01T12:00:00Z",
+                    1,30,rows.size,rows),!online,if (online) null else "Offline")
+            }
+        }
+        compose.setContent {
+            var open by remember { mutableStateOf(false) }
+            if (open) InventoryScreen(source,account,online.value,{ open = false },{ fail() })
+            else Dashboard("Warehouse Operations","Warehouse","Food For The Poor",menu(MobileApplication.WAREHOUSE),
+                "Offline",{},{},{}) { op -> if (op.permission == "inventory-reports") ({ open = true }) else null }
+        }
+        compose.onNodeWithText("Inventory").performClick()
+        compose.onNodeWithText("Loading…").assertExists()
+        loaded.complete(Unit)
+        compose.waitUntil(10000) { compose.onAllNodesWithText("Fixture rice").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithText("12.75").assertExists()
+        listOf("Name","Unit of Measure","OnHand","OnOrder","Available").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("Purpose").assertDoesNotExist()
+        capture("inventory")
+        compose.onNodeWithText("Columns").performClick()
+        compose.onNodeWithText("Purpose").performScrollTo().performClick()
+        compose.onNodeWithText("Apply").performClick()
+        compose.onNodeWithText("Purpose").assertExists()
+        compose.onNodeWithText("Filters").performClick()
+        compose.onNodeWithText("Clear filters").performScrollTo().performClick()
+        compose.onNodeWithText("Apply").performClick()
+        compose.onNodeWithText("Test warehouse",substring = true).performClick()
+        compose.onNodeWithText("B · Second").performClick()
+        compose.onNodeWithText("B · Second  ▾").assertExists()
+        compose.onNodeWithText("Fixture rice").performScrollTo().performClick()
+        compose.onNodeWithText("Serial S-100").assertExists()
+        capture("detail")
+        compose.runOnIdle { online.value = false }
+        compose.onNodeWithText("Cached",substring = true).assertExists()
+        compose.runOnIdle { online.value = true }
+        compose.onNodeWithText("Online").assertExists()
+        compose.onNodeWithText("‹ Inventory").performClick()
+        compose.onNode(hasSetTextAction()).performTextReplacement("missing")
+        compose.onNodeWithText("Search").performClick()
+        compose.onNodeWithText("No matching inventory").assertExists()
+        compose.onNode(hasSetTextAction()).performTextReplacement("error")
+        compose.onNodeWithText("Search").performClick()
+        compose.onNodeWithText("Inventory unavailable. Try again.").assertExists()
+    }
+}

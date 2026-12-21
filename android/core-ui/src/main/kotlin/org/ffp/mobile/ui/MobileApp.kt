@@ -18,6 +18,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -42,6 +43,11 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
     val endpoint by model.endpoint.collectAsStateWithLifecycle()
     val login by model.login.collectAsStateWithLifecycle()
     val account = login.account
+    var inventoryOpen by remember(account?.accountId) { mutableStateOf(false) }
+    val inventoryAllowed = profile.application == org.ffp.mobile.network.MobileApplication.WAREHOUSE &&
+        account != null && !account.mock && account.accountId.isNotBlank() &&
+        "inventory-reports" in account.authorizedModules
+    BackHandler(inventoryOpen && inventoryAllowed) { inventoryOpen = false }
     // Only an explicit debug launch can request mock credentials.
     val mock = model.mockAvailable && intent?.getBooleanExtra("mockDemo", false) == true &&
         !intent.getBooleanExtra("previewOnly", false) && !debugPreview
@@ -55,9 +61,12 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 when {
+                    account != null && inventoryAllowed && inventoryOpen ->
+                        InventoryScreen(model.inventory, account, online, { inventoryOpen = false }, model::signOut)
                     account != null -> DashboardHome(
                         profile, online, account.displayName, if (account.mock) "Mock session" else "Signed in",
                         model::signOut, grants = account.authorizedModules,
+                        routes = if (inventoryAllowed) mapOf("inventory-reports" to { inventoryOpen = true }) else emptyMap(),
                         sync = accountSync(account, profile.application),
 
                     )

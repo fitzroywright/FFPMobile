@@ -36,6 +36,9 @@ data class AccountSession(
     val expiresAt: Instant,
     val authorizedModules: Set<String>,
     val mock: Boolean = false,
+    val accountId: String = "",
+    val offline: Boolean = false,
+    val offlineUntil: Instant? = null,
 )
 
 class AuthenticationFeedback(message: String) : Exception(message)
@@ -46,6 +49,7 @@ class AuthRepository @Inject constructor(
     private val api: MobileApiFactory,
     private val credentials: CredentialStore,
     private val installation: InstallationKey,
+    private val offlineLogin: org.ffp.mobile.security.OfflineLogin,
 ) {
     val mockAvailable: Boolean get() = MockSignIn.available
 
@@ -73,20 +77,91 @@ class AuthRepository @Inject constructor(
         }
         val endpoint = configuredOrigin()
         val client = signedClient(endpoint)
-        val device = register(client, application)
-        if (device.status != 1) throw AuthenticationFeedback(approvalMessage(device))
-        val response = client.login(LoginRequest(username.trim(), password, application.apiId))
-        val expiry = Instant.parse(requireNotNull(response.expiresAtUtc))
-        val modules = response.authorizedModules.orEmpty().filterNot { it.isBlank() }.toSet()
-        val token = requireNotNull(response.accessToken)
-        check(token.isNotBlank() && modules.isNotEmpty() && expiry.isAfter(Instant.now()))
-        val session = AccountSession(requireNotNull(response.displayName), expiry, modules)
-        credentials.saveAccessToken(endpoint, token)
-        session
+        try {
+            val device = register(client, application)
+            if (device.status != 1) {
+                invalidate()
+                throw AuthenticationFeedback(approvalMessage(device))
+            }
+            val response = client.login(LoginRequest(username.trim(), password, application.apiId))
+            val expiry = Instant.parse(requireNotNull(response.expiresAtUtc))
+            val modules = response.authorizedModules.orEmpty().filterNot { it.isBlank() }.toSet()
+            val token = requireNotNull(response.accessToken)
+            check(token.isNotBlank() && modules.isNotEmpty() && expiry.isAfter(Instant.now()))
+            val display = requireNotNull(response.displayName)
+            val id = requireNotNull(response.accountId).also { require(it.isNotBlank()) }
+            offlineLogin.clear()
+            val until = response.grant?.let {
+                offlineLogin.provision(endpoint, application.apiId, id, display, username.trim(), password,
+                    it.document, it.signature)
+            }
+            val session = AccountSession(display, expiry, modules, accountId = id, offlineUntil = until)
+            credentials.saveAccessToken(endpoint, token)
+            session
+        } catch (failure: HttpException) {
+            if (failure.code() in listOf(401, 403)) invalidate()
+            throw failure
+        } catch (failure: IOException) {
+            if (failure is javax.net.ssl.SSLException) throw failure
+            val identity = offlineLogin.unlock(endpoint, application.apiId, username.trim(), password)
+                ?: throw AuthenticationFeedback("Mobile API unreachable. Check credentials or reconnect to renew offline access.")
+            AccountSession(identity.display, identity.expiry, identity.modules, accountId = identity.account,
+                offline = true, offlineUntil = identity.expiry)
+        }
+    }
+
+    private fun invalidate() {
+        offlineLogin.clear()
+        credentials.clear()
+    }
+
+    suspend fun health(warehouse: Boolean): String = withContext(Dispatchers.IO) {
+        val client = api.create(configuredOrigin(), MockSignIn.localTrust(context, configuredOrigin()))
+        check(client.health().status == "alive")
+        if (!warehouse) return@withContext "Mobile API available"
+        try {
+            if (client.bridge().available) "Mobile API and Bridge available"
+            else "Mobile API available · Bridge unavailable"
+        } catch (_: IOException) { "Mobile API available · Bridge unavailable" }
+          catch (_: HttpException) { "Mobile API available · Bridge unavailable" }
+    }
+
+    suspend fun revalidate(current: AccountSession): AccountSession = withContext(Dispatchers.IO) {
+        val endpoint = configuredOrigin()
+        val saved = credentials.accessToken()
+        if (saved == null || saved.first != endpoint) {
+            offlineLogin.clear()
+            throw AuthenticationFeedback("Reconnect with your employee credentials.")
+        }
+        val client = signedClient(endpoint)
+        val bearer = "Bearer " + saved.second
+        try {
+            val result = if (!current.offline && current.expiresAt < Instant.now().plusSeconds(300))
+                client.refresh(bearer) else client.validate(bearer)
+            val modules = result.authorizedModules.orEmpty().toSet()
+            if (result.accountId != current.accountId || modules.isEmpty()) {
+                invalidate()
+                throw AuthenticationFeedback("Access changed. Sign in again.")
+            }
+            val changed = modules != current.authorizedModules
+            if (changed) offlineLogin.clear()
+            credentials.saveAccessToken(endpoint, requireNotNull(result.accessToken))
+            current.copy(expiresAt = Instant.parse(result.expiresAtUtc), authorizedModules = modules,
+                offline = false, offlineUntil = if (changed) null else current.offlineUntil)
+        } catch (failure: HttpException) {
+            if (failure.code() == 401 || failure.code() == 403) {
+                invalidate()
+                throw AuthenticationFeedback(if (failure.code() == 401) "Session expired. Sign in again."
+                    else "Permission denied. Verify account and tablet approval.")
+            }
+            throw failure
+        }
     }
 
     suspend fun enrollTablet(application: MobileApplication): String = withContext(Dispatchers.IO) {
-        approvalMessage(register(signedClient(configuredOrigin()), application))
+        val device = register(signedClient(configuredOrigin()), application)
+        if (device.status != 1) invalidate()
+        approvalMessage(device)
     }
 
     private fun configuredOrigin(): String = requireNotNull(privateEndpoint(settings.endpoint())).also {

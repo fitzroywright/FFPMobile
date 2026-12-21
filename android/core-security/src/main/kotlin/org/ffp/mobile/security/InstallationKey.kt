@@ -30,6 +30,8 @@ class InstallationKey @Inject constructor() {
         return store
     }
 
+    fun installationId() = digest(store().getCertificate(ALIAS).publicKey.encoded)
+
     fun publicKey(): String = Base64.encodeToString(store().getCertificate(ALIAS).publicKey.encoded, Base64.NO_WRAP)
 
     fun headers(method: String, path: String, token: String): Map<String, String> {
