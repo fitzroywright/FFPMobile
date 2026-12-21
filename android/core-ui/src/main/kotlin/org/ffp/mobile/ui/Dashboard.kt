@@ -41,7 +41,8 @@ internal fun menu(app: MobileApplication) = when (app) {
         delivery,
     )
     MobileApplication.FIELD -> listOf(
-        delivery,
+        Operation("Tasks", R.drawable.dash_count, "tasks"),
+        Operation("Itinerary", R.drawable.dash_itinerary, "itinerary"),
         Operation("Purchase Requisitions", R.drawable.dash_request, "purchase-requisitions"),
         Operation("Payment Requests", R.drawable.dash_wallet, "payment-requests"),
     )
