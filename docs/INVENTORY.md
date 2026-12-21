@@ -17,6 +17,8 @@ Common.Security authenticates through the existing AD provider, bound employee a
 
 ## Development
 
+For local development only, setting `Development:TrustInventorySqlCertificate` to `true` in the private mobile configuration keeps SQL traffic encrypted but skips server identity verification. Use only on a trusted development network. The default is false. Production and deployments using Ingress:TrustLoopbackProxy always validate the SQL certificate. Android HTTPS validation and database privilege checks are unchanged.
+
 Use the repository's sibling Common and Common.Security projects, Android SDK, JDK and .NET 11 SDK. With a trusted localhost ASP.NET development certificate, set FFPMOBILE_CONFIG_FILE to the absolute path to your private mobile configuration. Ensure local Security:SqlitePath and Devices:SqlitePath point at the intended mobile security stores. Do not reset them.
 
 ```powershell

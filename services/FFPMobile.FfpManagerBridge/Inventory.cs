@@ -27,13 +27,14 @@ public interface IInventoryReader
     Task<bool> ReadyAsync(CancellationToken ct);
 }
 
-public sealed class ManagerInventoryReader(Func<CancellationToken, Task<string>> connection) : IInventoryReader
+public sealed class ManagerInventoryReader(Func<CancellationToken, Task<string>> connection,
+    bool trustDevelopmentCertificate = false) : IInventoryReader
 {
     private async Task<SqlConnection> OpenAsync(CancellationToken ct)
     {
         var settings = new SqlConnectionStringBuilder(await connection(ct)) {
             ApplicationIntent = ApplicationIntent.ReadOnly, ConnectTimeout = 5,
-            Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = false,
+            Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = trustDevelopmentCertificate,
             PersistSecurityInfo = false, ApplicationName = "Warehouse Inventory"
         };
         var db = new SqlConnection(settings.ConnectionString);

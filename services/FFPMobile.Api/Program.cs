@@ -65,7 +65,9 @@ builder.Services.AddSingleton<IInventoryReader>(sp => new ManagerInventoryReader
     }
     return await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
         configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct);
-}));
+}, trustDevelopmentCertificate: builder.Environment.IsDevelopment() &&
+    !configuration.GetValue<bool>("Ingress:TrustLoopbackProxy") &&
+    configuration.GetValue<bool>("Development:TrustInventorySqlCertificate")));
 var erp = configuration.GetSection("FfpManager");
 var field = erp.GetSection($"Applications:{Protocol.FieldOfficers}");
 var security = erp.GetSection($"Applications:{Protocol.SecurityPost}");
