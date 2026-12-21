@@ -1,50 +1,77 @@
 package org.ffp.mobile.ui
 
-import android.content.res.Configuration
-import androidx.compose.foundation.Canvas
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.colorResource
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.*
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.*
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+
+private val Ink = Color(0xFF07143E)
+private val Muted = Color(0xFF536078)
+private val FieldShape = RoundedCornerShape(12.dp)
+
+internal data class LoginBrand(
+    val title: String,
+    val illustration: Int,
+    val illustrationDescription: String,
+    val organization: String,
+    val accent: Color,
+    val version: String,
+)
+
+internal enum class LoginConnection(val label: String, val dot: Color) {
+    Checking("Checking connection…", Muted),
+    Online("Online", Color(0xFF19BA49)),
+    Offline("Offline", Color(0xFFD26410)),
+    Local("Local network", Muted),
+}
+
+// This dot reports device connectivity only. It does not imply a valid AD session.
+@Composable
+private fun deviceConnection(connected: Boolean): LoginConnection {
+    val context = LocalContext.current
+    val status by produceState(LoginConnection.Checking, connected, context) {
+        val manager = context.getSystemService(ConnectivityManager::class.java)
+        while (true) {
+            val network = manager.activeNetwork
+            val capabilities = manager.getNetworkCapabilities(network)
+            value = when {
+                network == null -> LoginConnection.Offline
+                capabilities == null -> LoginConnection.Checking
+                capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) -> LoginConnection.Online
+                else -> LoginConnection.Local
+            }
+            delay(5_000)
+        }
+    }
+    return status
+}
 
 @Composable
 internal fun FfpLoginScaffold(
@@ -59,218 +86,183 @@ internal fun FfpLoginScaffold(
     modeToggle: (() -> Unit)?,
     mockHint: String?,
     enrollTablet: (() -> Unit)?,
+    directoryDemo: Boolean = false,
+    switchDirectoryDemo: (() -> Unit)? = null,
 ) {
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
-    BoxWithConstraints(Modifier.fillMaxSize().background(FfpPale)) {
-        if (landscape && maxWidth >= 720.dp) {
-            Row(Modifier.fillMaxSize()) {
-                Box(Modifier.weight(0.54f).fillMaxSize().background(Brush.linearGradient(
-                    listOf(FfpNavy, FfpDarkBlue, FfpPrimary),
-                ))) {
-                    BrandGeometry(Modifier.matchParentSize())
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(FfpSpace.panel),
-                        verticalArrangement = Arrangement.spacedBy(FfpSpace.xLarge),
-                    ) {
-                        FfpBrandHeader(profile)
-                        FfpFeatureList(profile.capabilities)
-                        FfpOfflineBanner(online, onBrandBackground = true)
-                        FfpSyncStatus("Unavailable", FfpWhite)
-                        Text(
-                            "${profile.subtitle} photo pending",
-                            Modifier.fillMaxWidth().border(1.dp, FfpWhite.copy(alpha = .35f), MaterialTheme.shapes.medium)
-                                .padding(FfpSpace.large),
-                            color = FfpWhite,
-                            style = MaterialTheme.typography.labelMedium,
-                        )
-                    }
+    val context = LocalContext.current
+    val version = remember(context) {
+        context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+    }
+    val brand = LoginBrand(
+        stringResource(R.string.login_title).ifBlank { profile.subtitle },
+        R.drawable.login_art, stringResource(R.string.login_art_description),
+        stringResource(R.string.login_organization), colorResource(R.color.login_accent), version,
+    )
+    var expanded by remember { mutableStateOf(false) }
+    val serviceInfo = auth.deviceStatus?.takeIf { it.endsWith(" · Sign in required") }
+    key(directoryDemo, mockHint, configured) {
+        LoginScreen(brand, deviceConnection(online), configured,
+            if (serviceInfo == null) auth else auth.copy(deviceStatus = null),
+            onSignIn, mockHint) {
+            Box {
+                IconButton({ expanded = true }, enabled = !auth.loading) {
+                    Icon(painterResource(R.drawable.login_more), "Sign-in options", tint = Muted)
                 }
-                Box(Modifier.weight(0.46f).fillMaxSize()) {
-                    PaleGeometry(Modifier.matchParentSize())
-                    Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(FfpSpace.xLarge),
-                        verticalArrangement = Arrangement.Center,
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                    ) {
-                        FfpLoginForm(profile, configured, auth, onSignIn,
-                            openSettings, openPreview, onForgotPassword, modeToggle, mockHint, enrollTablet)
+                DropdownMenu(expanded, { expanded = false }, containerColor = Color.White) {
+                    @Composable
+                    fun option(label: String, action: () -> Unit) {
+                        DropdownMenuItem(text = { Text(label, color = Ink) }, onClick = {
+                            expanded = false
+                            action()
+                        })
                     }
+                    if (directoryDemo) Text("Read-only demo. Sign in online first to enable offline access.",
+                        Modifier.widthIn(max = 260.dp).padding(16.dp), color = Muted)
+                    serviceInfo?.let { Text(it, Modifier.padding(16.dp), color = Muted) }
+                    option("Forgot password?", onForgotPassword)
+                    if (modeToggle != null) option(if (mockHint != null) "Use Active Directory" else "Use Mock sign-in", modeToggle)
+                    if (switchDirectoryDemo != null) option(if (directoryDemo) "Other sign-in options" else "Use AD read-only demo", switchDirectoryDemo)
+                    if (enrollTablet != null && configured) option("Register or Check Tablet", enrollTablet)
+                    if (!directoryDemo) option("Device Settings", openSettings)
+                    if (modeToggle != null) option("Open UI Preview", openPreview)
                 }
-            }
-        } else {
-            Column(
-                Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(FfpSpace.xLarge),
-                verticalArrangement = Arrangement.spacedBy(FfpSpace.large),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                FfpLoginForm(profile, configured, auth, onSignIn,
-                    openSettings, openPreview, onForgotPassword, modeToggle, mockHint, enrollTablet, compact = true)
-                FfpOfflineBanner(online)
-                FfpSyncStatus("Unavailable")
             }
         }
     }
 }
 
 @Composable
-internal fun FfpBrandHeader(profile: MobileProfile) {
-    Column(verticalArrangement = Arrangement.spacedBy(FfpSpace.medium)) {
-        Text(
-            "Food For The Poor Jamaica · Approved logo pending",
-            Modifier.border(1.dp, FfpWhite.copy(alpha = .55f), MaterialTheme.shapes.small).padding(FfpSpace.small),
-            color = FfpWhite,
-            style = MaterialTheme.typography.labelMedium,
-        )
-        Text("FFP Mobile", Modifier.semantics { heading() }, color = FfpWhite,
-            style = MaterialTheme.typography.displaySmall)
-        Box(Modifier.width(FfpSpace.action).height(3.dp).background(FfpGold))
-        Text(profile.subtitle, color = FfpWhite, style = MaterialTheme.typography.titleLarge)
-        Text(profile.description, color = FfpWhite, style = MaterialTheme.typography.bodyLarge)
-    }
-}
-
-@Composable
-internal fun FfpFeatureList(features: List<Section>) {
-    Column(verticalArrangement = Arrangement.spacedBy(FfpSpace.large)) {
-        features.forEach { FfpFeatureItem(it) }
-    }
-}
-
-@Composable
-internal fun FfpFeatureItem(feature: Section) {
-    Row(horizontalArrangement = Arrangement.spacedBy(FfpSpace.medium)) {
-        Box(Modifier.padding(top = FfpSpace.small).width(FfpSpace.small).height(3.dp).background(FfpGold))
-        Column(verticalArrangement = Arrangement.spacedBy(FfpSpace.xSmall)) {
-            Text(feature.title, color = FfpWhite, style = MaterialTheme.typography.titleMedium)
-            if (feature.description.isNotBlank()) {
-                Text(feature.description, color = FfpWhite, style = MaterialTheme.typography.bodyMedium)
-            }
-        }
-    }
-}
-
-@Composable
-internal fun FfpLoginForm(
-    profile: MobileProfile,
+internal fun LoginScreen(
+    brand: LoginBrand,
+    connection: LoginConnection,
     configured: Boolean,
     auth: LoginState,
     onSignIn: (String, String) -> Unit,
-    openSettings: () -> Unit,
-    openPreview: () -> Unit,
-    onForgotPassword: () -> Unit,
-    modeToggle: (() -> Unit)?,
-    mockHint: String?,
-    enrollTablet: (() -> Unit)?,
-    compact: Boolean = false,
+    mockHint: String? = null,
+    options: @Composable () -> Unit = {},
 ) {
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var visible by remember(auth.loading) { mutableStateOf(false) }
     var attempted by remember { mutableStateOf(false) }
-    var showServerError by remember { mutableStateOf(true) }
-    val usernameError = if (attempted && username.isBlank()) "Enter your username." else null
-    val passwordError = if (attempted && password.isBlank()) "Enter your password." else null
+    var showError by remember { mutableStateOf(true) }
     val enabled = configured && !auth.loading
+    val focus = LocalFocusManager.current
     fun submit() {
         if (!enabled) return
         attempted = true
-        if (username.isNotBlank() && password.isNotBlank()) {
-            showServerError = true
-            onSignIn(username.trim(), password)
-            password = ""
-            attempted = false
-        }
-    }
-    LaunchedEffect(configured, mockHint) {
+        if (username.isBlank() || password.isBlank()) return
+        focus.clearFocus()
+        attempted = false
+        visible = false
+        showError = true
+        onSignIn(username.trim(), password)
         password = ""
     }
-    Card(
-        modifier = Modifier.widthIn(max = 520.dp).fillMaxWidth(),
-        shape = MaterialTheme.shapes.large,
-        colors = CardDefaults.cardColors(containerColor = FfpWhite),
-        elevation = CardDefaults.cardElevation(defaultElevation = FfpSpace.cardElevation),
-    ) {
-        Column(Modifier.padding(FfpSpace.xLarge), verticalArrangement = Arrangement.spacedBy(FfpSpace.medium)) {
-            if (compact) {
-                Text("FFP Mobile", color = FfpPrimary, style = MaterialTheme.typography.titleLarge)
-                Text("Food For The Poor Jamaica · Approved logo pending", color = FfpMuted,
-                    style = MaterialTheme.typography.labelMedium)
-            }
-            Text("Welcome", Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
-            Box(Modifier.width(FfpSpace.action).height(3.dp).background(FfpGold))
-            Text(profile.subtitle, style = MaterialTheme.typography.titleMedium, color = FfpMuted)
-            Text(mockHint ?: "Active Directory · FFTPJ.LOCAL")
-            if (modeToggle != null) TextButton(modeToggle, enabled = !auth.loading) {
-                Text(if (mockHint != null) "Use Active Directory" else "Use Mock sign-in")
-            }
-            FfpTextField(username, { username = it.take(256); showServerError = false }, "Username",
-                enabled = enabled, error = usernameError,
-                keyboard = KeyboardOptions(imeAction = ImeAction.Next))
-            FfpPasswordField(password, { password = it.take(1024); showServerError = false }, enabled,
-                passwordError, ::submit)
-            TextButton(onForgotPassword, Modifier.align(Alignment.End).heightIn(min = FfpSpace.touch)) {
-                Text("Forgot Password?")
-            }
-            FfpPrimaryButton(if (auth.loading) "Signing in…" else "Sign In", ::submit, Modifier.fillMaxWidth(),
-                enabled = enabled, loading = auth.loading)
-            when {
-                !configured -> FfpStatusIndicator("Configure the private API in Device Settings.")
-                showServerError -> auth.error?.let { FfpErrorDisplay(it) }
-            }
-            if (enrollTablet != null) {
-                FfpSecondaryButton("Register or Check Tablet", enrollTablet, Modifier.fillMaxWidth(), enabled = enabled)
-                auth.deviceStatus?.let { status -> SelectionContainer { Text(status) } }
-            }
-            FfpSecondaryButton("Device Settings", openSettings, Modifier.fillMaxWidth(), enabled = !auth.loading)
-            TextButton(openPreview, Modifier.align(Alignment.CenterHorizontally).heightIn(min = FfpSpace.touch),
-                enabled = !auth.loading) { Text("Open UI Preview") }
+
+    val keyboard = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    BoxWithConstraints(Modifier.fillMaxSize().background(Color.White).imePadding()) {
+        val small = maxHeight < 640.dp
+        val titleSize = when {
+            maxWidth < 350.dp || small -> 30
+            maxWidth >= 600.dp -> 42
+            else -> 36
         }
-    }
-}
-
-@Composable
-internal fun FfpPasswordField(
-    value: String,
-    onChange: (String) -> Unit,
-    enabled: Boolean,
-    error: String?,
-    onSubmit: () -> Unit,
-) {
-    var visible by remember { mutableStateOf(false) }
-    LaunchedEffect(enabled) { if (!enabled) visible = false }
-    FfpTextField(
-        value, onChange, "Password", enabled = enabled, error = error,
-        keyboard = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onSubmit() }),
-        transformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-        trailing = {
-            TextButton({ visible = !visible }, Modifier.heightIn(min = FfpSpace.touch), enabled = enabled) {
-                Text(if (visible) "Hide password" else "Show password")
+        // Reserve room for the form and footer before fitting the 3:2 artwork.
+        val artworkWidth = minOf(480.dp, maxWidth - 8.dp)
+        val formHeight = when {
+            small -> 378.dp
+            maxWidth >= 600.dp -> 464.dp
+            else -> 442.dp
+        } + if (mockHint == null) 0.dp else 34.dp
+        val artworkHeight = (maxHeight - formHeight).coerceAtLeast(96.dp)
+            .coerceAtMost(artworkWidth * (2f / 3f))
+        val gap = if (small) 10.dp else 16.dp
+        Column(
+            Modifier.fillMaxSize().verticalScroll(rememberScrollState())
+                .padding(horizontal = if (maxWidth < 360.dp) 20.dp else 26.dp, vertical = gap),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+        ) {
+            Column(Modifier.widthIn(max = 440.dp).fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally) {
+                if (!keyboard) {
+                    Text(brand.title, Modifier.semantics { heading() }, color = Ink,
+                        fontSize = titleSize.sp, lineHeight = (titleSize + 1).sp,
+                        fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.9).sp,
+                        textAlign = TextAlign.Center)
+                    Spacer(Modifier.height(gap))
+                    Image(painterResource(brand.illustration), brand.illustrationDescription,
+                        Modifier.requiredWidth(artworkWidth).height(artworkHeight).testTag("login-art"))
+                    Spacer(Modifier.height(gap))
+                }
+                mockHint?.let {
+                    Text(it, Modifier.padding(bottom = 8.dp), color = Muted, fontSize = 14.sp)
+                }
+                val colors = OutlinedTextFieldDefaults.colors(
+                    unfocusedBorderColor = Color(0xFF858C9D), focusedBorderColor = brand.accent,
+                    cursorColor = brand.accent, focusedTextColor = Ink, unfocusedTextColor = Ink,
+                )
+                OutlinedTextField(username, { username = it.take(256); showError = false },
+                    Modifier.fillMaxWidth().testTag("username").semantics { contentDescription = "Username" },
+                    enabled = enabled, singleLine = true, colors = colors, shape = FieldShape,
+                    placeholder = { Text("Username", color = Ink) },
+                    leadingIcon = { Icon(painterResource(R.drawable.login_user), null, tint = Ink) },
+                    isError = attempted && username.isBlank(),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next, autoCorrectEnabled = false))
+                Spacer(Modifier.height(12.dp))
+                OutlinedTextField(password, { password = it.take(1024); showError = false },
+                    Modifier.fillMaxWidth().testTag("password").semantics { contentDescription = "Password" },
+                    enabled = enabled, singleLine = true, colors = colors, shape = FieldShape,
+                    placeholder = { Text("Password", color = Ink) },
+                    leadingIcon = { Icon(painterResource(R.drawable.login_lock), null, tint = Ink) },
+                    trailingIcon = {
+                        IconButton({ visible = !visible }, enabled = enabled) {
+                            Icon(painterResource(if (visible) R.drawable.login_hidden else R.drawable.login_eye),
+                                if (visible) "Hide password" else "Show password", tint = Ink)
+                        }
+                    },
+                    isError = attempted && password.isBlank(),
+                    visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                    keyboardActions = KeyboardActions(onDone = { submit() }))
+                Spacer(Modifier.height(if (small) 14.dp else 22.dp))
+                Button(::submit, Modifier.fillMaxWidth().heightIn(min = 56.dp).testTag("sign-in"),
+                    shape = FieldShape, enabled = enabled,
+                    colors = ButtonDefaults.buttonColors(containerColor = brand.accent, contentColor = Color.White)) {
+                    if (auth.loading) {
+                        CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp, color = Ink)
+                        Spacer(Modifier.width(10.dp))
+                    }
+                    Text(if (auth.loading) "Signing in…" else "Sign In",
+                        fontWeight = FontWeight.Bold, fontSize = 20.sp)
+                }
+                val error = when {
+                    !configured -> "Configure the private API in Device Settings."
+                    attempted && username.isBlank() -> "Enter your username."
+                    attempted && password.isBlank() -> "Enter your password."
+                    showError -> auth.error
+                    else -> null
+                }
+                error?.let {
+                    Text(it, Modifier.padding(top = 12.dp).semantics { liveRegion = LiveRegionMode.Polite },
+                        color = Color(0xFFAA2317), textAlign = TextAlign.Center)
+                }
+                auth.deviceStatus?.let { status ->
+                    SelectionContainer { Text(status, Modifier.padding(top = 10.dp), color = Ink) }
+                }
+                Spacer(Modifier.height(gap))
+                Row(verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(12.dp).background(connection.dot, CircleShape))
+                    Text(connection.label, color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                }
+                Spacer(Modifier.height(gap))
+                Text(brand.organization, color = Ink, fontSize = 17.sp, textAlign = TextAlign.Center,
+                    fontWeight = FontWeight.Bold, letterSpacing = (-0.3).sp)
+                if (brand.version.isNotBlank()) Text("v${brand.version}", color = Muted, fontSize = 12.sp, lineHeight = 18.sp)
             }
-        },
-    )
-}
-
-@Composable
-private fun BrandGeometry(modifier: Modifier) {
-    Canvas(modifier) {
-        val curve = Path().apply {
-            moveTo(0f, size.height * .8f)
-            cubicTo(size.width * .35f, size.height * .58f, size.width * .64f, size.height * .95f,
-                size.width, size.height * .65f)
         }
-        drawPath(curve, FfpGold.copy(alpha = .7f), style = androidx.compose.ui.graphics.drawscope.Stroke(2.dp.toPx()))
-        curve.lineTo(size.width, size.height)
-        curve.lineTo(0f, size.height)
-        curve.close()
-        drawPath(curve, FfpPrimary.copy(alpha = .36f))
-    }
-}
-
-@Composable
-private fun PaleGeometry(modifier: Modifier) {
-    Canvas(modifier) {
-        drawCircle(FfpSoftBlue, radius = size.width * .53f, center = Offset(size.width, 0f))
-        drawCircle(FfpSoftBlue.copy(alpha = .63f), radius = size.width * .31f,
-            center = Offset(0f, size.height))
+        if (!keyboard) Box(Modifier.align(Alignment.TopEnd)) { options() }
     }
 }

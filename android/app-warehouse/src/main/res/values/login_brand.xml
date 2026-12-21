@@ -1,0 +1,7 @@
+<resources>
+    <string name="login_title">Warehouse\nOperations</string>
+    <string name="login_organization">Food For The Poor Jamaica</string>
+    <string name="login_art_description">Storage racks, pallets and a forklift</string>
+    <color name="login_accent">#0749EC</color>
+    <item name="login_art" type="drawable">@drawable/login_warehouse</item>
+</resources>

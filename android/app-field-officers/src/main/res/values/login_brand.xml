@@ -1,0 +1,7 @@
+<resources>
+    <string name="login_title">Field\nOfficer</string>
+    <string name="login_organization">Food For The Poor Jamaica</string>
+    <string name="login_art_description">Field officer using a tablet outside a Jamaican home</string>
+    <color name="login_accent">#0749EC</color>
+    <item name="login_art" type="drawable">@drawable/login_field_officers</item>
+</resources>

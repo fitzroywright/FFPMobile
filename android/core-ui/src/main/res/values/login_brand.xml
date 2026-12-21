@@ -1,0 +1,8 @@
+<resources>
+    <!-- Overridden by each application at resource merge time. -->
+    <string name="login_title"></string>
+    <string name="login_organization"></string>
+    <string name="login_art_description"></string>
+    <color name="login_accent">#0749EC</color>
+    <item type="drawable" name="login_art">@null</item>
+</resources>

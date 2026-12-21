@@ -86,7 +86,7 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
             if (passwordHelpOpen) {
                 FfpConfirmationDialog(
                     title = "Password help",
-                    message = "Contact your FFP Manager administrator for help with your account.",
+                    message = "Contact your administrator for help with your account.",
                     confirmLabel = "Close",
                     onConfirm = { passwordHelpOpen = false },
                     onDismiss = { passwordHelpOpen = false },
