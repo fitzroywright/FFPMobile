@@ -54,6 +54,7 @@ class InventoryScreenTest {
         compose.onNodeWithText("12,345.75").assertExists()
         listOf("Name","Unit of Measure","OnHand","Pending","Available").forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText("Purpose").assertDoesNotExist()
+        compose.onNodeWithText("inventory balance",substring = true).assertDoesNotExist()
         capture("inventory")
         compose.onNodeWithText("Columns").performClick()
         compose.onNodeWithText("Purpose").performScrollTo().performClick()

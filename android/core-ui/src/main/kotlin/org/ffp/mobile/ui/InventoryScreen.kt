@@ -178,11 +178,6 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                     if (page.rows.isEmpty()) item { Text("No matching inventory",color = navy) }
                     if (detail) items(page.rows,key = { it.id }) { row -> InventoryCard(row) }
                     else {
-                        item { Text((page.total?.toBigDecimal()?.quantity() ?: "—") + when {
-                            request.records -> if (page.total == 1) " stock record" else " stock records"
-                            page.total == 1 -> " inventory balance"
-                            else -> " inventory balances"
-                        }, color = navy) }
                         stickyHeader { StockGridRow(columns,scroll) }
                         itemsIndexed(page.rows,key = { _,row -> row.id }) { i,row ->
                             StockGridRow(columns,scroll,row,selected?.name.orEmpty(),i % 2 == 1) {
