@@ -2,7 +2,7 @@ package org.ffp.mobile.network
 
 import java.math.BigDecimal
 
-data class WarehouseOption(val id: Long, val code: String, val name: String)
+data class WarehouseOption(val id: Long, val code: String, val name: String, val demoData: Boolean = false)
 data class InventoryRow(
     val id: Long, val code: String?, val name: String, val unit: String, val condition: String?,
     val expiry: String?, val onHand: BigDecimal, val onOrder: BigDecimal?, val available: BigDecimal?,
@@ -10,4 +10,4 @@ data class InventoryRow(
     val purpose: String? = null, val lotNumber: String? = null, val dateReceived: String? = null, val batchId: Long? = null,
 )
 data class InventoryPage(val warehouseId: Long, val retrievedAt: String, val page: Int, val size: Int,
-    val total: Int?, val rows: List<InventoryRow>)
+    val total: Int?, val rows: List<InventoryRow>, val demoData: Boolean = false)

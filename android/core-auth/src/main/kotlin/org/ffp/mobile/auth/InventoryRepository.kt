@@ -50,10 +50,10 @@ internal data class InventorySnapshot(val origin: String, val user: String, val 
     val pages: List<SavedPage>) {
     fun matches(server: String, id: String) = origin == server && user == id && id.isNotBlank()
     fun restrict(options: List<WarehouseOption>) = copy(warehouses = options,
-        pages = pages.filter { entry -> options.any { it.id == entry.value.warehouseId } })
+        pages = pages.filter { entry -> options.any { it.id == entry.value.warehouseId && it.demoData == entry.value.demoData } })
     fun save(request: InventoryRequest, value: InventoryPage): InventorySnapshot {
         require(value.warehouseId == request.warehouse && value.page == request.page &&
-            value.size in 1..100 && value.rows.size <= value.size && warehouses.any { it.id == value.warehouseId })
+            value.size in 1..100 && value.rows.size <= value.size && warehouses.any { it.id == value.warehouseId && it.demoData == value.demoData })
         Instant.parse(value.retrievedAt)
         value.rows.forEach { require(it.id > 0 && it.name.isNotBlank() && it.unit.isNotBlank())
             it.onHand.toPlainString() }

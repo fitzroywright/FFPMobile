@@ -43,6 +43,10 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
     val endpoint by model.endpoint.collectAsStateWithLifecycle()
     val login by model.login.collectAsStateWithLifecycle()
     val account = login.account
+    var countsOpen by remember(account?.accountId) { mutableStateOf(false) }
+    val countsAllowed = profile.application == org.ffp.mobile.network.MobileApplication.WAREHOUSE &&
+        account != null && !account.mock && account.accountId.isNotBlank() &&
+        "stock-counts" in account.authorizedModules
     var inventoryOpen by remember(account?.accountId) { mutableStateOf(false) }
     val inventoryAllowed = profile.application == org.ffp.mobile.network.MobileApplication.WAREHOUSE &&
         account != null && !account.mock && account.accountId.isNotBlank() &&
@@ -61,12 +65,17 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 when {
+                    account != null && countsAllowed && countsOpen ->
+                        CountScreen(model.counts, account, online, { countsOpen = false }, model::signOut)
                     account != null && inventoryAllowed && inventoryOpen ->
                         InventoryScreen(model.inventory, account, online, { inventoryOpen = false }, model::signOut)
                     account != null -> DashboardHome(
                         profile, online, account.displayName, if (account.mock) "Mock session" else "Signed in",
                         model::signOut, grants = account.authorizedModules,
-                        routes = if (inventoryAllowed) mapOf("inventory-reports" to { inventoryOpen = true }) else emptyMap(),
+                        routes = buildMap {
+                            if (inventoryAllowed) put("inventory-reports") { inventoryOpen = true }
+                            if (countsAllowed) put("stock-counts") { countsOpen = true }
+                        },
                         sync = accountSync(account, profile.application),
 
                     )

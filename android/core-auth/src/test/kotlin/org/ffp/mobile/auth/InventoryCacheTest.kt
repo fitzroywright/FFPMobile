@@ -31,5 +31,8 @@ class InventoryCacheTest {
         assertEquals(BigDecimal("123456789.123456789"),restored.pages.single().value.rows.single().onHand)
         assertNull(restored.pages.single().value.rows.single().available)
         assertTrue(restored.restrict(emptyList()).pages.isEmpty())
+        val demo = restored.warehouses.map { it.copy(demoData = true) }
+        assertTrue(restored.restrict(demo).pages.isEmpty())
+        assertTrue(runCatching { restored.save(req,page.copy(demoData=true)) }.isFailure)
     }
 }

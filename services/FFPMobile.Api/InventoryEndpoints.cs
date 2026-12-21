@@ -12,6 +12,9 @@ public static partial class WarehouseEndpoints
         catch (Exception) when (!ct.IsCancellationRequested) { return false; }
     }
 
+    private static bool DemoData(HttpContext http) =>
+        http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("FfpManager:DemoData");
+
     private static void MapInventory(WebApplication app)
     {
         var group = app.MapGroup("/api/warehouses").RequireRateLimiting("sessions");
@@ -39,10 +42,13 @@ public static partial class WarehouseEndpoints
                         (access.Error as IStatusCodeHttpResult)?.StatusCode);
                     return access.Error;
                 }
+                var counting = http.GetEndpoint()?.Metadata.GetMetadata<CountDraft>() != null;
                 if (access.Device!.Details.Application != Protocol.Application ||
-                    !access.Modules!.Contains(WarehouseModules.InventoryReports))
+                    !access.Modules!.Contains(counting ? WarehouseModules.StockCounts : WarehouseModules.InventoryReports))
                     return Denied();
-                var ids = await source.InventoryWarehousesAsync(access.Session!.Identity.Employee, ct);
+                var employee = access.Session!.Identity.Employee;
+                var ids = counting ? await source.CountDraftWarehousesAsync(employee, ct)
+                    : await source.InventoryWarehousesAsync(employee, ct);
                 if (ids.Count == 0 || (http.Request.RouteValues.TryGetValue("warehouse", out var value) &&
                     (!long.TryParse(value?.ToString(), out long id) || !ids.Contains(id)))) return Denied();
                 phase = "database";
@@ -67,11 +73,27 @@ public static partial class WarehouseEndpoints
                 return Error(403,"inventory-access-denied");
             }
         });
+        group.MapGet("/stock-counts", async (HttpContext http) =>
+        {
+            var scope = Current(http);
+            if (scope.Reader is not ICountSheetReader reader) return Error(503,"counts-unavailable");
+            var rows = await reader.ListSheetsAsync(scope.Ids, scope.Token);
+            return Results.Ok(rows.Select(h => h with { DemoData = DemoData(http) }).ToArray());
+        }).WithMetadata(new CountDraft()).Produces<CountHeader[]>();
+        group.MapGet("/{warehouse:long}/stock-counts/{sheet:long}", async (HttpContext http,long warehouse,long sheet) =>
+        {
+            if (sheet <= 0) return Error(400,"invalid-sheet");
+            var scope = Current(http);
+            if (scope.Reader is not ICountSheetReader reader) return Error(503,"counts-unavailable");
+            var result = await reader.OpenSheetAsync(warehouse,sheet,scope.Token);
+            return result == null ? Error(404,"sheet-unavailable") : Results.Ok(result with {
+                Header = result.Header with { DemoData = DemoData(http) } });
+        }).WithMetadata(new CountDraft()).Produces<BlindSheet>();
         group.MapGet("", async (HttpContext http) =>
         {
             var scope = Current(http);
             var warehouses = await scope.Reader.WarehousesAsync(scope.Ids,scope.Token);
-            return Results.Ok(warehouses);
+            return Results.Ok(warehouses.Select(w => w with { DemoData = DemoData(http) }).ToArray());
         }).Produces<WarehouseOption[]>();
         group.MapGet("/{warehouse:long}/inventory", (HttpContext http,long warehouse,
             int? page,int? size,string? search,string? unit,string? condition,DateOnly? from,DateOnly? through,
@@ -86,6 +108,7 @@ public static partial class WarehouseEndpoints
                     ContainerNo: string.IsNullOrWhiteSpace(containerNo) ? null : containerNo.Trim()))).Produces<InventoryPage>();
     }
 
+    private sealed record CountDraft;
     private record Scope(IReadOnlyList<long> Ids,IInventoryReader Reader,CancellationToken Token);
     private static Scope Current(HttpContext http) => (Scope)http.Items[typeof(InventoryQuery)]!;
 
@@ -99,6 +122,6 @@ public static partial class WarehouseEndpoints
             .LogInformation("Inventory query {Trace} {DurationMs}",http.TraceIdentifier,
                 Stopwatch.GetElapsedTime(start).TotalMilliseconds);
         return query.Item.HasValue && page.Page == 1 && page.Rows.Count == 0
-            ? Error(404,"inventory-not-found") : Results.Ok(page);
+            ? Error(404,"inventory-not-found") : Results.Ok(page with { DemoData = DemoData(http) });
     }
 }

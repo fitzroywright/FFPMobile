@@ -3,13 +3,13 @@ using Microsoft.Data.SqlClient;
 
 namespace FFPMobile.FfpManagerBridge;
 
-public record WarehouseOption(long Id, string Code, string Name);
+public record WarehouseOption(long Id, string Code, string Name, bool DemoData = false);
 public record InventoryRow(long Id, string? Code, string Name, string Unit, string? Condition,
     DateTime? Expiry, decimal OnHand, decimal? OnOrder, decimal? Available, int Lines,
     long? ContainerId = null, string? Container = null, string? Serial = null, string? Description = null,
     string? Purpose = null, string? LotNumber = null, DateTime? DateReceived = null, long? BatchId = null);
 public record InventoryPage(long WarehouseId, DateTimeOffset RetrievedAt, int Page, int Size,
-    int? Total, IReadOnlyList<InventoryRow> Rows);
+    int? Total, IReadOnlyList<InventoryRow> Rows, bool DemoData = false);
 public record InventoryQuery(long Warehouse, long? Item, bool Containers, int Page = 1, int Size = 30,
     string? Search = null, string? Unit = null, string? Condition = null,
     DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false, string? ContainerNo = null)
@@ -27,7 +27,7 @@ public interface IInventoryReader
     Task<bool> ReadyAsync(CancellationToken ct);
 }
 
-public sealed class ManagerInventoryReader(Func<CancellationToken, Task<string>> connection,
+public sealed partial class ManagerInventoryReader(Func<CancellationToken, Task<string>> connection,
     bool trustDevelopmentCertificate = false) : IInventoryReader
 {
     private async Task<SqlConnection> OpenAsync(CancellationToken ct)

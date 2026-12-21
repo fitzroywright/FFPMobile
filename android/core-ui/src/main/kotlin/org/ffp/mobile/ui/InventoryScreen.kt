@@ -134,7 +134,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                         else -> current?.message ?: "Online"
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(status, color = if (cached || failed) Color(0xFF904304) else navy)
+                        Text((if (page?.demoData == true || selected?.demoData == true) "Demo data · " else "") + status, color = if (cached || failed) Color(0xFF904304) else navy)
                         if (page != null) {
                             val age = java.time.Duration.between(Instant.parse(page.retrievedAt),Instant.now()).toMinutes().coerceAtLeast(0)
                             val timestamp = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")

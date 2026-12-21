@@ -56,6 +56,7 @@ class MobileViewModel @Inject constructor(
     private val settings: DeviceSettings,
     private val authentication: AuthRepository,
     val inventory: org.ffp.mobile.auth.InventoryRepository,
+    val counts: org.ffp.mobile.auth.CountRepository,
 ) : ViewModel() {
     private val _endpoint = MutableStateFlow(settings.endpoint())
     val endpoint = _endpoint.asStateFlow()
