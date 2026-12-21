@@ -21,7 +21,7 @@ internal enum class StockColumn(val label: String, val width: Int, val numeric: 
     val record: Boolean = false) {
     Warehouse("Warehouse",160), Name("Name",235), Code("Item code",150,record = true), Description("Description",300,record = true),
     Unit("Unit of Measure",145), Purpose("Purpose",165,record = true),
-    OnHand("OnHand",125,true), OnOrder("OnOrder",125,true), Available("Available",125,true),
+    OnHand("OnHand",125,true), OnOrder("Pending",125,true), Available("Available",125,true),
     Expiry("Expiry Date",140), Condition("Condition",145), Lot("Lot Number",150,record = true),
     Container("Container No",175,record = true), Received("Date Received",165,record = true);
 
@@ -109,7 +109,7 @@ internal fun StockFilters(request: InventoryRequest, apply: (Map<String,String>)
     AlertDialog(onDismissRequest = close, title = { Text("Filter inventory") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for ((key,label) in listOf("unit" to "Unit of Measure", "condition" to "Condition",
-                "from" to "Expiry from (YYYY-MM-DD)", "through" to "Expiry through (YYYY-MM-DD)")) {
+                "containerNo" to "Container No", "from" to "Expiry from (YYYY-MM-DD)", "through" to "Expiry through (YYYY-MM-DD)")) {
                 OutlinedTextField(values[key].orEmpty(), { values = values + (key to it.take(80)) },
                     label = { Text(label) }, singleLine = true,
                     isError = key in listOf("from","through") && !valid(key))

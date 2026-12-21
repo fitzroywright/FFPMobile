@@ -35,7 +35,12 @@ import java.time.format.DateTimeFormatter
 
 private val navy = Color(0xFF091A40)
 private val blue = Color(0xFF0749EC)
-internal fun BigDecimal?.quantity() = this?.stripTrailingZeros()?.toPlainString() ?: "Unavailable"
+internal fun BigDecimal?.quantity() = this?.let { value ->
+    java.text.NumberFormat.getNumberInstance(java.util.Locale.US).apply {
+        isGroupingUsed = true
+        maximumFractionDigits = value.scale().coerceAtLeast(0)
+    }.format(value)
+} ?: "Unavailable"
 
 @OptIn(ExperimentalFoundationApi::class, ExperimentalMaterial3Api::class)
 @Composable
@@ -96,30 +101,31 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
     PullToRefreshBox(isRefreshing = busy && current != null, onRefresh = { refresh++ },
         modifier = Modifier.fillMaxSize().imePadding(), contentAlignment = Alignment.TopCenter) {
         key(request) {
-            LazyColumn(Modifier.widthIn(max = if (detail) 780.dp else 1250.dp).fillMaxSize(), contentPadding = PaddingValues(16.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            LazyColumn(Modifier.widthIn(max = if (detail) 780.dp else 1250.dp).fillMaxSize(), contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 item {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween,
+                        itemVerticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = ::leave) { Text(if (detail) "‹ Inventory" else "‹ Dashboard", color = blue) }
-                        TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Refresh", color = blue) }
-                    }
-                    Text(if (detail) "Container details" else "Inventory", Modifier.semantics { heading() },
-                        color = navy, fontWeight = FontWeight.Bold, fontSize = 29.sp)
-                    var expanded by remember { mutableStateOf(false) }
-                    Box {
-                        TextButton(onClick = { expanded = true }, enabled = !detail && !current?.warehouses.isNullOrEmpty()) {
-                            Text(selected?.let { it.code + " · " + it.name + if (detail) "" else "  ▾" }
-                                ?: "Warehouse", color = navy, fontSize = 18.sp)
-                        }
-                        DropdownMenu(expanded, { expanded = false }) {
-                            current?.warehouses?.forEach { w ->
-                                DropdownMenuItem(text = { Text(w.code + " · " + w.name) }, onClick = {
-                                    expanded = false
-                                    input = ""
-                                    request = InventoryRequest(w.id,records = request.records)
-                                })
+                        Text(if (detail) "Container details" else "Inventory", Modifier.semantics { heading() },
+                            color = navy, fontWeight = FontWeight.Bold, fontSize = 23.sp)
+                        var expanded by remember { mutableStateOf(false) }
+                        Box {
+                            TextButton(onClick = { expanded = true }, enabled = !detail && !current?.warehouses.isNullOrEmpty()) {
+                                Text(selected?.let { it.code + " · " + it.name + if (detail) "" else "  ▾" }
+                                    ?: "Warehouse", color = navy, fontSize = 18.sp)
+                            }
+                            DropdownMenu(expanded, { expanded = false }) {
+                                current?.warehouses?.forEach { w ->
+                                    DropdownMenuItem(text = { Text(w.code + " · " + w.name) }, onClick = {
+                                        expanded = false
+                                        input = ""
+                                        request = InventoryRequest(w.id,records = request.records)
+                                    })
+                                }
                             }
                         }
+                        TextButton(onClick = { refresh++ }, enabled = !busy) { Text("Refresh", color = blue) }
                     }
                     val status = when {
                         busy -> "Loading…"
@@ -127,35 +133,42 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                         cached -> current?.message.orEmpty() + if (page != null) " · Cached, may be outdated" else ""
                         else -> current?.message ?: "Online"
                     }
-                    Text(status, color = if (cached || failed) Color(0xFF904304) else navy)
-                    if (page != null) {
-                        val age = java.time.Duration.between(Instant.parse(page.retrievedAt),Instant.now()).toMinutes().coerceAtLeast(0)
-                        val timestamp = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
-                            .withZone(ZoneId.systemDefault()).format(Instant.parse(page.retrievedAt))
-                        Text("Last retrieved $timestamp" + if (cached) " · $age min ago" else "", color = Color(0xFF475672), fontSize = 14.sp)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
+                        Text(status, color = if (cached || failed) Color(0xFF904304) else navy)
+                        if (page != null) {
+                            val age = java.time.Duration.between(Instant.parse(page.retrievedAt),Instant.now()).toMinutes().coerceAtLeast(0)
+                            val timestamp = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
+                                .withZone(ZoneId.systemDefault()).format(Instant.parse(page.retrievedAt))
+                            Text("Last retrieved $timestamp" + if (cached) " · $age min ago" else "", color = Color(0xFF475672), fontSize = 14.sp)
+                        }
                     }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth(), color = blue)
                 }
                 if (!detail) item {
-                    OutlinedTextField(value = input, onValueChange = { input = it.take(120) },
-                        modifier = Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(12.dp),
-                        label = { Text(if (request.records) "Name, code, lot, purpose, container or serial" else "Item name, description or code") },
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                        keyboardActions = KeyboardActions(onSearch = { search() }),
-                        trailingIcon = { TextButton(onClick = ::search) { Text("Search", color = blue) } })
-                    var sorts by remember { mutableStateOf(false) }
-                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { filtering = true }) { Text(if (request.filters.isEmpty()) "Filters" else "Filters (${request.filters.size})",color = blue) }
-                        TextButton(onClick = { chooseColumns = true }) { Text("Columns",color = blue) }
-                        Spacer(Modifier.weight(1f))
-                        Box {
-                            TextButton(onClick = { sorts = true }) { Text("Sort: " + request.sort, color = blue) }
-                            DropdownMenu(sorts, { sorts = false }) {
-                                listOf("name","quantity","expiry").forEach { sort ->
-                                    DropdownMenuItem(text = { Text(sort) }, onClick = {
-                                        sorts = false
-                                        request = changed.copy(sort = sort,page = 1)
-                                    })
+                    BoxWithConstraints(Modifier.fillMaxWidth()) {
+                        val wide = maxWidth >= 850.dp * androidx.compose.ui.platform.LocalDensity.current.fontScale
+                        FlowRow(Modifier.fillMaxWidth(), itemVerticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(value = input, onValueChange = { input = it.take(120) },
+                                modifier = if (wide) Modifier.weight(1f) else Modifier.fillMaxWidth(), singleLine = true, shape = RoundedCornerShape(12.dp),
+                                label = { Text(if (request.records) "Name, code, lot, purpose, container or serial" else "Item name, description or code") },
+                                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                                keyboardActions = KeyboardActions(onSearch = { search() }),
+                                trailingIcon = { TextButton(onClick = ::search) { Text("Search", color = blue) } })
+                            var sorts by remember { mutableStateOf(false) }
+                            Row(if (wide) Modifier else Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                TextButton(onClick = { filtering = true }) { Text(if (request.filters.isEmpty()) "Filters" else "Filters (${request.filters.size})",color = blue) }
+                                TextButton(onClick = { chooseColumns = true }) { Text("Columns",color = blue) }
+                                if (!wide) Spacer(Modifier.weight(1f))
+                                Box {
+                                    TextButton(onClick = { sorts = true }) { Text("Sort: " + request.sort, color = blue) }
+                                    DropdownMenu(sorts, { sorts = false }) {
+                                        listOf("name","quantity","expiry").forEach { sort ->
+                                            DropdownMenuItem(text = { Text(sort) }, onClick = {
+                                                sorts = false
+                                                request = changed.copy(sort = sort,page = 1)
+                                            })
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -165,7 +178,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                     if (page.rows.isEmpty()) item { Text("No matching inventory",color = navy) }
                     if (detail) items(page.rows,key = { it.id }) { row -> InventoryCard(row) }
                     else {
-                        item { Text((page.total?.toString() ?: "—") + when {
+                        item { Text((page.total?.toBigDecimal()?.quantity() ?: "—") + when {
                             request.records -> if (page.total == 1) " stock record" else " stock records"
                             page.total == 1 -> " inventory balance"
                             else -> " inventory balances"
@@ -174,7 +187,8 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                         itemsIndexed(page.rows,key = { _,row -> row.id }) { i,row ->
                             StockGridRow(columns,scroll,row,selected?.name.orEmpty(),i % 2 == 1) {
                                 parent = changed
-                                request = InventoryRequest(warehouse,row.batchId ?: row.id)
+                                request = InventoryRequest(warehouse,row.batchId ?: row.id,
+                                    filters = request.filters.filterKeys { it == "containerNo" })
                             }
                         }
                     }
@@ -186,7 +200,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                         TextButton(enabled = request.page > 1, onClick = { request = changed.copy(page = request.page-1) }) {
                             Text("Previous")
                         }
-                        Text("Page " + request.page,color = navy)
+                        Text("Page " + request.page.toBigDecimal().quantity(),color = navy)
                         TextButton(enabled = page != null && page.page*page.size < (page.total ?: 0),
                             onClick = { request = changed.copy(page = request.page+1) }) { Text("Next") }
                     }
@@ -205,7 +219,7 @@ private fun InventoryCard(row: InventoryRow) {
             row.code?.let { Text(it,color = Color(0xFF465574)) }
             Text(row.onHand.quantity() + " " + row.unit + " on hand",color = blue,
                 fontWeight = FontWeight.Bold,fontSize = 18.sp)
-            Text("On order " + row.onOrder.quantity() + " · Available " + row.available.quantity(),color = navy)
+            Text("Pending " + row.onOrder.quantity() + " · Available " + row.available.quantity(),color = navy)
             Text((row.condition ?: "Condition unavailable") + " · Expiry " +
                 (row.expiry?.take(10) ?: "not recorded"),color = navy)
             Column {

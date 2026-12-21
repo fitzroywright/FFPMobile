@@ -12,11 +12,11 @@ public record InventoryPage(long WarehouseId, DateTimeOffset RetrievedAt, int Pa
     int? Total, IReadOnlyList<InventoryRow> Rows);
 public record InventoryQuery(long Warehouse, long? Item, bool Containers, int Page = 1, int Size = 30,
     string? Search = null, string? Unit = null, string? Condition = null,
-    DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false)
+    DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false, string? ContainerNo = null)
 {
     public bool Valid => Warehouse > 0 && Item is not <= 0 && (!Containers || Item.HasValue)
         && Page is > 0 and <= 100000 && Size is > 0 and <= 100
-        && Search?.Length is not > 120 && Unit?.Length is not > 80 && Condition?.Length is not > 80
+        && Search?.Length is not > 120 && Unit?.Length is not > 80 && Condition?.Length is not > 80 && ContainerNo?.Length is not > 80
         && Sort is "name" or "expiry" or "quantity" && !(Through < From) && Through != DateOnly.MaxValue;
 }
 
@@ -122,6 +122,7 @@ FROM Batches
 WHERE (@id IS NULL OR BatchId=@id)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
+  AND (@containerNo IS NULL OR ContainerNo=@containerNo)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
 GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate
@@ -134,6 +135,7 @@ SELECT ID,Code,Name,UnitName,ConditionName,ExpiryDate,OnHand,OnOrder,Available,
 FROM Batches WHERE (@id IS NULL OR BatchId=@id)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
+  AND (@containerNo IS NULL OR ContainerNo=@containerNo)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
   AND (@search IS NULL OR CHARINDEX(@search,Name)>0 OR CHARINDEX(@search,Code)>0
@@ -158,6 +160,7 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
         Add("@id", SqlDbType.BigInt, query.Item);
         Add("@unit", SqlDbType.NVarChar, query.Unit);
         Add("@condition", SqlDbType.NVarChar, query.Condition);
+        Add("@containerNo", SqlDbType.NVarChar, query.ContainerNo);
         Add("@search", SqlDbType.NVarChar, query.Search);
         Add("@from", SqlDbType.Date, query.From?.ToDateTime(TimeOnly.MinValue));
         Add("@until", SqlDbType.Date, query.Through?.AddDays(1).ToDateTime(TimeOnly.MinValue));

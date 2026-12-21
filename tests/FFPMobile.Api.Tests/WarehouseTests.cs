@@ -296,6 +296,7 @@ public sealed class WarehouseTests
                 new(13,"B","Soap","Box","Damaged",null,1m,0,1m,1,5,"C2","S2")
             ];
             var selected = rows.Where(row => (query.Item == null || row.Id == query.Item) &&
+                (query.ContainerNo == null || query.ContainerNo == row.Container) &&
                 (query.Unit == null || query.Unit == row.Unit) &&
                 (query.Search == null || row.Name.Contains(query.Search)) &&
                 (query.Condition == null || query.Condition == row.Condition) &&
@@ -331,6 +332,8 @@ public sealed class WarehouseTests
         var second = await Page("","?page=2&size=1");
         Assert.Equal(2,second.Total);
         Assert.Equal("Box",Assert.Single(second.Rows).Unit);
+        Assert.Equal("C2", Assert.Single((await Page("","?containerNo=C2")).Rows).Container);
+        Assert.Empty((await Page("","?containerNo=C")).Rows);
         var first = Assert.Single((await Page("","?search=Soap&unit=Each&condition=Good&from=2029-01-01")).Rows);
         Assert.Equal(3.25m,first.OnHand);
         Assert.Null(first.OnOrder);

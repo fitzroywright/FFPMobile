@@ -21,7 +21,7 @@ class InventoryScreenTest {
     private val account = AccountSession("Test",Instant.now().plusSeconds(600),
         setOf("inventory-reports"), accountId = "test")
     private val row = InventoryRow(8,"F-7","Fixture rice","kg","Good","2030-02-12",
-        BigDecimal("12.75"),null,BigDecimal.TEN,1,2,"Sample box","S-100",null)
+        BigDecimal("12345.750"),BigDecimal("1200"),BigDecimal("11145.75"),1,2,"Sample box","S-100",null)
     private val options = listOf(WarehouseOption(1,"A","Test warehouse"),WarehouseOption(2,"B","Second"))
     private fun capture(name: String) {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
@@ -51,8 +51,8 @@ class InventoryScreenTest {
         compose.onNodeWithText("Loading…").assertExists()
         loaded.complete(Unit)
         compose.waitUntil(10000) { compose.onAllNodesWithText("Fixture rice").fetchSemanticsNodes().isNotEmpty() }
-        compose.onNodeWithText("12.75").assertExists()
-        listOf("Name","Unit of Measure","OnHand","OnOrder","Available").forEach { compose.onNodeWithText(it).assertExists() }
+        compose.onNodeWithText("12,345.75").assertExists()
+        listOf("Name","Unit of Measure","OnHand","Pending","Available").forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText("Purpose").assertDoesNotExist()
         capture("inventory")
         compose.onNodeWithText("Columns").performClick()
@@ -60,6 +60,10 @@ class InventoryScreenTest {
         compose.onNodeWithText("Apply").performClick()
         compose.onNodeWithText("Purpose").assertExists()
         compose.onNodeWithText("Filters").performClick()
+        compose.onNodeWithText("Container No").performScrollTo().performTextInput("C2")
+        compose.onNodeWithText("Apply").performClick()
+        compose.onNodeWithText("Filters (1)").performClick()
+        compose.onNodeWithText("C2").assertExists()
         compose.onNodeWithText("Clear filters").performScrollTo().performClick()
         compose.onNodeWithText("Apply").performClick()
         compose.onNodeWithText("Test warehouse",substring = true).performClick()
@@ -67,6 +71,7 @@ class InventoryScreenTest {
         compose.onNodeWithText("B · Second  ▾").assertExists()
         compose.onNodeWithText("Fixture rice").performScrollTo().performClick()
         compose.onNodeWithText("Serial S-100").assertExists()
+        compose.onNodeWithText("Pending 1,200 · Available 11,145.75").assertExists()
         capture("detail")
         compose.runOnIdle { online.value = false }
         compose.onNodeWithText("Cached",substring = true).assertExists()
