@@ -326,6 +326,8 @@ public sealed class WarehouseTests
         Assert.Equal(HttpStatusCode.BadRequest,(await Get("/1/inventory","?sort=invalid")).StatusCode);
         async Task<InventoryPage> Page(string path,string query = "") =>
             (await (await Get("/1/inventory"+path,query)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<InventoryPage>())!;
+        Assert.Equal(2,(await Page("","?search=")).Total);
+        Assert.Equal(2,(await Page("","?search=%20%20&records=true")).Total);
         var second = await Page("","?page=2&size=1");
         Assert.Equal(2,second.Total);
         Assert.Equal("Box",Assert.Single(second.Rows).Unit);

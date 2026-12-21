@@ -7,6 +7,15 @@ import org.junit.Test
 import java.math.BigDecimal
 
 class InventoryCacheTest {
+    @Test fun emptySearchAndLocalNetwork() {
+        assertFalse(InventoryRequest().parameters().containsKey("search"))
+        assertFalse(InventoryRequest(search = "  ", records = true).parameters().containsKey("search"))
+        assertEquals("rice", InventoryRequest(search = " rice ").parameters()["search"])
+        assertTrue(canReachInventory("https://localhost:7241/", false))
+        assertFalse(canReachInventory("https://warehouse.example/", false))
+        assertTrue(canReachInventory("https://warehouse.example/", true))
+    }
+
     @Test fun decimalJsonIsolationAndFailedRefresh() {
         val json = """{"warehouseId":4,"page":1,"size":30,"total":1,"retrievedAt":"2026-01-01T10:00:00Z",
             "rows":[{"id":12,"name":"Rice","unit":"kg","onHand":123456789.123456789,"lines":1}]}"""

@@ -83,7 +83,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
     val warehouse = page?.warehouseId ?: request.warehouse
     val selected = current?.warehouses?.find { it.id == warehouse }
     val changed = request.copy(warehouse = warehouse)
-    val cached = current?.cached == true || !online || account.offline
+    val cached = current?.cached == true || account.offline
     if (chooseColumns) StockColumns(columns, { selectedColumns ->
         columnNames = selectedColumns.map { it.name }
         chooseColumns = false

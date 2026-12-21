@@ -24,6 +24,18 @@ import javax.inject.Singleton
 data class InventoryRequest(val warehouse: Long? = null, val item: Long? = null,
     val page: Int = 1, val search: String = "", val sort: String = "name",
     val records: Boolean = false, val filters: Map<String,String> = emptyMap())
+internal fun InventoryRequest.parameters(): Map<String,String> = buildMap {
+    put("page", page.toString())
+    put("sort", sort)
+    put("records", records.toString())
+    putAll(filters)
+    if (search.isNotBlank()) put("search", search.trim())
+}
+
+// ADB reverse reaches localhost even when Android has no active default network.
+internal fun canReachInventory(origin: String, online: Boolean) =
+    online || origin == "https://localhost:7241/"
+
 data class InventoryResult(val warehouses: List<WarehouseOption>, val page: InventoryPage?,
     val cached: Boolean, val message: String? = null)
 
@@ -83,7 +95,7 @@ class InventoryRepository @Inject constructor(
                     return InventoryResult(snapshot.warehouses, page, true,
                         if (page == null) "$message. No saved results for this selection." else message)
                 }
-                if (!online) return@withLock cached("Offline")
+                if (!canReachInventory(origin,online)) return@withLock cached("Offline")
                 if (account.offline) return@withLock cached("Sign in online to renew access")
                 try {
                     val saved = credentials.accessToken()?.takeIf { it.first == origin } ?: throw InventoryDenied()
@@ -99,8 +111,7 @@ class InventoryRepository @Inject constructor(
                     if (options.none { it.id == id }) throw InventoryDenied()
                     val page = if (request.item != null)
                         client.containers(token,id,request.item,request.page)
-                    else client.inventory(token,id,mapOf("page" to request.page.toString(),
-                        "search" to request.search, "sort" to request.sort, "records" to request.records.toString()) + request.filters)
+                    else client.inventory(token,id,request.parameters())
                     val next = snapshot.save(request.copy(warehouse = id),page)
                     persist(next)
                     Log.i("Inventory","Page refreshed")

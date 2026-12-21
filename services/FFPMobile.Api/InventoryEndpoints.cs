@@ -76,7 +76,7 @@ public static partial class WarehouseEndpoints
         group.MapGet("/{warehouse:long}/inventory", (HttpContext http,long warehouse,
             int? page,int? size,string? search,string? unit,string? condition,DateOnly? from,DateOnly? through,
             string? sort,long? item,bool? records) => Read(http,new(warehouse,item,false,page ?? 1,size ?? 30,
-                search,unit,condition,from,through,sort ?? "name",records ?? false))).Produces<InventoryPage>();
+                string.IsNullOrWhiteSpace(search) ? null : search.Trim(),unit,condition,from,through,sort ?? "name",records ?? false))).Produces<InventoryPage>();
         group.MapGet("/{warehouse:long}/inventory/{item:long}", (HttpContext http,long warehouse,long item) =>
             Read(http,new(warehouse,item,false))).Produces<InventoryPage>();
         group.MapGet("/{warehouse:long}/inventory/{item:long}/containers",
