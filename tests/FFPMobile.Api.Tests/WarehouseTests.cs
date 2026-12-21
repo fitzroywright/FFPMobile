@@ -281,8 +281,14 @@ public sealed class WarehouseTests
         Assert.Equal(revoke ? HttpStatusCode.Forbidden : HttpStatusCode.Unauthorized, response.StatusCode);
     }
 
-    private sealed class FixtureInventory : IInventoryReader
+    private sealed class FixtureInventory : IInventoryReader, ICountSheetReader
     {
+        private static readonly CountHeader Sheet = new(7,1,"North","007","Cycle",null,null,1);
+        public Task<IReadOnlyList<CountHeader>> ListSheetsAsync(IReadOnlyList<long> ids,CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<CountHeader>>(ids.Contains(1) ? [Sheet] : []);
+        public Task<BlindSheet?> OpenSheetAsync(long warehouse,long sheet,CancellationToken ct) =>
+            Task.FromResult<BlindSheet?>(warehouse == 1 && sheet == 7 ? new BlindSheet(Sheet,
+                [new(8,"0007","Soap",null,"Box","Good",null)]) : null);
         public bool Fail { get; set; }
         public Task<bool> ReadyAsync(CancellationToken ct) => Task.FromResult(!Fail);
         public Task<IReadOnlyList<WarehouseOption>> WarehousesAsync(IReadOnlyList<long> ids, CancellationToken ct) =>
@@ -327,6 +333,7 @@ public sealed class WarehouseTests
         Assert.Equal(HttpStatusCode.BadRequest,(await Get("/1/inventory","?sort=invalid")).StatusCode);
         async Task<InventoryPage> Page(string path,string query = "") =>
             (await (await Get("/1/inventory"+path,query)).EnsureSuccessStatusCode().Content.ReadFromJsonAsync<InventoryPage>())!;
+        Assert.False((await Page("","?search=")).DemoData);
         Assert.Equal(2,(await Page("","?search=")).Total);
         Assert.Equal(2,(await Page("","?search=%20%20&records=true")).Total);
         var second = await Page("","?page=2&size=1");
@@ -348,8 +355,34 @@ public sealed class WarehouseTests
         Assert.Equal(HttpStatusCode.Forbidden,(await Get("/1/inventory")).StatusCode);
     }
 
+    [Fact]
+    public async Task Blind_counts_are_scoped_and_do_not_expose_balances()
+    {
+        await using var host = await Host.StartAsync(demoData:true);
+        using var tablet = await host.ApproveAsync();
+        var session = await tablet.Api.LoginAsync(Origin,"alice",Password);
+        async Task<HttpResponseMessage> Get(string path)
+        {
+            using var request = tablet.SignedGet("/api/warehouses/"+path,session.AccessToken);
+            return await host.Http.SendAsync(request);
+        }
+        Assert.Equal(HttpStatusCode.Unauthorized,(await host.Http.GetAsync("/api/warehouses/stock-counts")).StatusCode);
+        Assert.Single((await (await Get("stock-counts")).Content.ReadFromJsonAsync<CountHeader[]>())!);
+        Assert.Equal(HttpStatusCode.Forbidden,(await Get("2/stock-counts/7")).StatusCode);
+        Assert.Equal(HttpStatusCode.NotFound,(await Get("1/stock-counts/99")).StatusCode);
+        var body = await (await Get("1/stock-counts/7")).EnsureSuccessStatusCode().Content.ReadAsStringAsync();
+        Assert.Contains("0007",body);
+        Assert.Contains("\"demoData\":true",body);
+        foreach(var key in new[]{"firstCount","secondCount","finalCount","onHand","unitCost"})
+            Assert.DoesNotContain(key,body,StringComparison.OrdinalIgnoreCase);
+        host.Permissions.Modules = [WarehouseModules.InventoryReports];
+        Assert.Equal(HttpStatusCode.Forbidden,(await Get("stock-counts")).StatusCode);
+    }
+
     private sealed class Permissions : IWarehousePermissionSource
     {
+        public Task<IReadOnlyList<long>> CountDraftWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<long>>([1]);
         public Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<long>>([1]);
         public string[] Modules { get; set; } = [WarehouseModules.StockCounts];
@@ -369,10 +402,11 @@ public sealed class WarehouseTests
         public Permissions Permissions => (Permissions)app.Services.GetRequiredService<IWarehousePermissionSource>();
 
         public static async Task<Host> StartAsync(bool allowAdministratorAsEmployee = false,
-            string? application = null, string? applicationModule = null, string? additionalAdministratorApplication = null)
+            string? application = null, string? applicationModule = null, string? additionalAdministratorApplication = null, bool demoData = false)
         {
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
+            builder.Configuration["FfpManager:DemoData"] = demoData.ToString();
             builder.Configuration["Devices:AdministratorAccountIds:0"] = "admin";
             if (allowAdministratorAsEmployee)
                 builder.Configuration["Security:Warehouse:AdditionalAdministratorAccountIds:0"] = "admin";

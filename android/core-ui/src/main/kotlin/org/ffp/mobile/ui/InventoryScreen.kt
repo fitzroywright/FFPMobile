@@ -134,7 +134,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                         else -> current?.message ?: "Online"
                     }
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp), itemVerticalAlignment = Alignment.CenterVertically) {
-                        Text(status, color = if (cached || failed) Color(0xFF904304) else navy)
+                        Text((if (page?.demoData == true || selected?.demoData == true) "Demo data · " else "") + status, color = if (cached || failed) Color(0xFF904304) else navy)
                         if (page != null) {
                             val age = java.time.Duration.between(Instant.parse(page.retrievedAt),Instant.now()).toMinutes().coerceAtLeast(0)
                             val timestamp = DateTimeFormatter.ofPattern("dd MMM yyyy, HH:mm")
@@ -178,11 +178,6 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                     if (page.rows.isEmpty()) item { Text("No matching inventory",color = navy) }
                     if (detail) items(page.rows,key = { it.id }) { row -> InventoryCard(row) }
                     else {
-                        item { Text((page.total?.toBigDecimal()?.quantity() ?: "—") + when {
-                            request.records -> if (page.total == 1) " stock record" else " stock records"
-                            page.total == 1 -> " inventory balance"
-                            else -> " inventory balances"
-                        }, color = navy) }
                         stickyHeader { StockGridRow(columns,scroll) }
                         itemsIndexed(page.rows,key = { _,row -> row.id }) { i,row ->
                             StockGridRow(columns,scroll,row,selected?.name.orEmpty(),i % 2 == 1) {
