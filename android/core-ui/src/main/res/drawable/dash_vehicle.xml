@@ -1,0 +1,21 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="100dp" android:height="84dp" android:viewportWidth="100" android:viewportHeight="84">
+    <path android:pathData="M10,48 h83 q3,0 3,3 v11 q0,3 -3,3 h-83 q-3,0 -3,-3 v-11 q0,-3 3,-3Z" android:fillColor="#0B1947"/>
+    <path android:pathData="M61,26 H81 Q84,26 86,30 L96,46 V61 H61Z">
+        <aapt:attr name="android:fillColor"><gradient android:startX="12" android:startY="8" android:endX="84" android:endY="78" android:startColor="#319AFF" android:endColor="#0051DF"/></aapt:attr>
+    </path>
+    <path android:pathData="M69,32 H81 L89,45 H69Z" android:fillColor="#DCF7FF"/>
+    <path android:pathData="M90,52 h5 q1,0 1,1 v2 q0,1 -1,1 h-5 q-1,0 -1,-1 v-2 q0,-1 1,-1Z" android:fillColor="#FFDE64"/>
+    <path android:pathData="M12,14 h45 q9,0 9,9 v29 q0,9 -9,9 h-45 q-9,0 -9,-9 v-29 q0,-9 9,-9Z">
+        <aapt:attr name="android:fillColor"><gradient android:startX="12" android:startY="8" android:endX="84" android:endY="78" android:startColor="#319AFF" android:endColor="#0051DF"/></aapt:attr>
+    </path>
+    <path android:pathData="M25,24 h23 q3,0 3,3 v15 q0,3 -3,3 h-23 q-3,0 -3,-3 v-15 q0,-3 3,-3Z" android:fillColor="#C1F0FF"/>
+    <path android:pathData="M51,20 h5 q3,0 3,3 v26 q0,3 -3,3 h-5 q-3,0 -3,-3 v-26 q0,-3 3,-3Z" android:fillColor="#094ACA"/>
+    <path android:pathData="M24,38 H46 V31 L60,42 46,52 V46 H24Z" android:fillColor="#FFBA00"/>
+    <path android:pathData="M40,5 H63 V0 L75,9 63,18 V13 H40Z" android:fillColor="#FF9800"/>
+    <path android:pathData="M55,19 H32 V14 L20,23 32,32 V27 H55Z" android:fillColor="#FFCE16"/>
+    <path android:pathData="M12,65 a11,11 0,1 0,22 0 a11,11 0,1 0,-22 0" android:fillColor="#0B1947"/>
+    <path android:pathData="M18,65 a5,5 0,1 0,10 0 a5,5 0,1 0,-10 0" android:fillColor="#D3E6FF"/>
+    <path android:pathData="M70,65 a11,11 0,1 0,22 0 a11,11 0,1 0,-22 0" android:fillColor="#0B1947"/>
+    <path android:pathData="M76,65 a5,5 0,1 0,10 0 a5,5 0,1 0,-10 0" android:fillColor="#D3E6FF"/>
+</vector>

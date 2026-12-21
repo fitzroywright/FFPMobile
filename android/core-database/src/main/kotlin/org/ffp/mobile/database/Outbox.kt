@@ -50,8 +50,16 @@ data class OutboxEntry(
     }
 }
 
+data class StageCount(val stage: TransactionStage, val total: Int)
+
 @Dao
 interface OutboxDao {
+    @Query("""
+        SELECT stage, COUNT(*) AS total FROM outbox
+        WHERE applicationId = :applicationId AND accountId = :accountId GROUP BY stage
+    """)
+    suspend fun stageCounts(applicationId: String, accountId: String): List<StageCount>
+
     @Insert
     suspend fun insert(entry: OutboxEntry)
 

@@ -19,9 +19,16 @@ function Invoke-Device {
 }
 
 function Read-Login {
-    Invoke-Device shell uiautomator dump /data/local/tmp/option-d.xml | Out-Null
-    [xml]$screen = Invoke-Device shell cat /data/local/tmp/option-d.xml
-    return $screen
+    foreach ($attempt in 1..5) {
+        Start-Sleep -Milliseconds 800
+        $file = "/data/local/tmp/login-check-$attempt.xml"
+        $dump = & $Adb -s $DeviceSerial shell uiautomator dump $file
+        if ("$dump" -match 'dumped') {
+            [xml]$screen = Invoke-Device shell cat $file
+            return $screen
+        }
+    }
+    throw "Could not inspect the current Android window."
 }
 
 function Select-LoginAction($screen, $selector) {
@@ -41,12 +48,16 @@ $apps = @(
 )
 foreach ($app in $apps) {
     $package = "org.ffp.mobile.$($app.package)"
-    # Enter through the existing mock launcher, then select the standard AD form.
-    Invoke-Device shell am start -S -W -n "$package/.MainActivity" --ez mockDemo true | Out-Null
+    # Capture the standard form in a debug process with no credentials.
+    Invoke-Device shell am start -S -W -n "$package/.MainActivity" --ez mockDemo true --ez previewOnly true | Out-Null
     $screen = Read-Login
     Select-LoginAction $screen "//node[@content-desc='Sign-in options']"
     $menu = Read-Login
-    Select-LoginAction $menu "//node[@text='Use Active Directory']"
+    if (!$menu.SelectSingleNode("//node[@text='Forgot password?']")) { throw 'Sign-in menu missing' }
+    if ($menu.SelectSingleNode("//node[@text='Use Active Directory' or @text='Use Mock sign-in' or @text='Other sign-in options']")) {
+        throw "Unexpected authentication selector"
+    }
+    Invoke-Device shell input keyevent KEYCODE_BACK
     $screen = Read-Login
     $labels = @($screen.SelectNodes('//node') | ForEach-Object { $_.GetAttribute('text') -replace '\s+', ' ' })
     foreach ($label in $app.title,'Username','Password','Sign In','Food For The Poor Jamaica') {

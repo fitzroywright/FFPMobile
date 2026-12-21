@@ -81,13 +81,10 @@ internal fun FfpLoginScaffold(
     auth: LoginState,
     onSignIn: (String, String) -> Unit,
     openSettings: () -> Unit,
-    openPreview: () -> Unit,
     onForgotPassword: () -> Unit,
-    modeToggle: (() -> Unit)?,
     mockHint: String?,
     enrollTablet: (() -> Unit)?,
     directoryDemo: Boolean = false,
-    switchDirectoryDemo: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val version = remember(context) {
@@ -120,11 +117,8 @@ internal fun FfpLoginScaffold(
                         Modifier.widthIn(max = 260.dp).padding(16.dp), color = Muted)
                     serviceInfo?.let { Text(it, Modifier.padding(16.dp), color = Muted) }
                     option("Forgot password?", onForgotPassword)
-                    if (modeToggle != null) option(if (mockHint != null) "Use Active Directory" else "Use Mock sign-in", modeToggle)
-                    if (switchDirectoryDemo != null) option(if (directoryDemo) "Other sign-in options" else "Use AD read-only demo", switchDirectoryDemo)
                     if (enrollTablet != null && configured) option("Register or Check Tablet", enrollTablet)
                     if (!directoryDemo) option("Device Settings", openSettings)
-                    if (modeToggle != null) option("Open UI Preview", openPreview)
                 }
             }
         }

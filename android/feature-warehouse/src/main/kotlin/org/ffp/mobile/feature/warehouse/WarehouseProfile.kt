@@ -5,6 +5,7 @@ import org.ffp.mobile.ui.MobileProfile
 import org.ffp.mobile.ui.Section
 
 private val warehouseOperations = listOf(
+    Section("Stock Transfers", "Move stock between warehouses.", "stock-transfers"),
     Section("Stock Counts", "Select a count sheet to review or count.", "stock-counts"),
     Section("Inventory Reports", "Review warehouse inventory.", "inventory-reports"),
     Section("Delivery Orders", "Review delivery paperwork.", "delivery-orders"),

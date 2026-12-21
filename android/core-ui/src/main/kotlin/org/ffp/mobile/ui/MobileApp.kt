@@ -3,7 +3,6 @@ package org.ffp.mobile.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,7 +32,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 @Composable
 fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
-    var preview by rememberSaveable { mutableStateOf(false) }
+    val intent = (androidx.compose.ui.platform.LocalContext.current as? android.app.Activity)?.intent
+    val debugPreview = model.mockAvailable && intent?.getBooleanExtra("dashboardPreview", false) == true
+    var preview by rememberSaveable { mutableStateOf(debugPreview) }
     var section by rememberSaveable { mutableIntStateOf(-1) }
     var settingsOpen by rememberSaveable { mutableStateOf(false) }
     var passwordHelpOpen by rememberSaveable { mutableStateOf(false) }
@@ -41,8 +42,9 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
     val endpoint by model.endpoint.collectAsStateWithLifecycle()
     val login by model.login.collectAsStateWithLifecycle()
     val account = login.account
-    val canMock = model.mockAvailable
-    var mock by rememberSaveable { mutableStateOf(canMock) }
+    // Only an explicit debug launch can request mock credentials.
+    val mock = model.mockAvailable && intent?.getBooleanExtra("mockDemo", false) == true &&
+        !intent.getBooleanExtra("previewOnly", false) && !debugPreview
 
     fun back() {
         if (section >= 0) section = -1 else preview = false
@@ -53,18 +55,13 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 when {
-                    account != null -> Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(FfpSpace.xLarge),
-                        verticalArrangement = Arrangement.spacedBy(FfpSpace.large),
-                    ) {
-                        FfpTopAppBar(profile.subtitle, "Sign Out", model::signOut)
-                        Text("Welcome, ${account.displayName}", style = MaterialTheme.typography.headlineMedium)
-                        if (account.mock) FfpStatusIndicator("MOCK SESSION", FfpPrimary)
-                        DestinationGrid(profile.sections.filter { it.permissionId in account.authorizedModules }) {}
-                        FfpOfflineBanner(online)
-                        FfpSyncStatus("Unavailable")
-                    }
-                    preview -> PreviewScreen(profile, section, { section = it }, ::back)
+                    account != null -> DashboardHome(
+                        profile, online, account.displayName, if (account.mock) "Mock session" else "Signed in",
+                        model::signOut, grants = account.authorizedModules,
+                        sync = accountSync(account, profile.application),
+
+                    )
+                    preview -> PreviewScreen(profile, online, section, { section = it }, ::back)
                     else -> FfpLoginScaffold(
                         profile = profile,
                         online = online,
@@ -72,10 +69,8 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
                         auth = login,
                         onSignIn = { username, password -> model.signIn(profile.application, username, password, mock) },
                         openSettings = { settingsOpen = true },
-                        openPreview = { preview = true },
                         onForgotPassword = { passwordHelpOpen = true },
-                        modeToggle = if (canMock) ({ mock = !mock }) else null,
-                        mockHint = if (mock && canMock) model.mockCredentialsHint(profile.application) else null,
+                        mockHint = if (mock) model.mockCredentialsHint(profile.application) else null,
                         enrollTablet = if (!mock) ({ model.enrollTablet(profile.application) }) else null,
                     )
                 }
@@ -118,65 +113,25 @@ private fun EndpointDialog(endpoint: String, close: () -> Unit, save: (String, (
 }
 
 @Composable
-private fun PreviewScreen(profile: MobileProfile, selected: Int, select: (Int) -> Unit, back: () -> Unit) {
+private fun PreviewScreen(profile: MobileProfile, online: Boolean, selected: Int, select: (Int) -> Unit, back: () -> Unit, verifiedName: String? = null, offline: Boolean = false) {
     val destinations = profile.sections + profile.primaryActions
     val section = destinations.getOrNull(selected)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val wide = maxWidth >= 1000.dp && maxWidth > maxHeight
-        Row(Modifier.fillMaxSize()) {
-            if (wide) {
-                FfpNavigationRail(listOf("Dashboard") + profile.sections.map { it.title }, selected + 1) { index ->
-                    select(index - 1)
-                }
-            }
-            Column(
-                Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(FfpSpace.xLarge),
-                verticalArrangement = Arrangement.spacedBy(FfpSpace.large),
-            ) {
-                FfpTopAppBar(profile.subtitle, if (section == null) "Exit Preview" else "Back to Dashboard", back)
-                FfpStatusIndicator("UI PREVIEW", FfpPrimary)
-                Text(section?.title ?: "Dashboard", Modifier.semantics { heading() },
-                    style = MaterialTheme.typography.headlineMedium)
-                Text("No authenticated session. Production data and actions are unavailable.")
-                if (section == null) {
-                    Text(profile.dashboard)
-                    profile.primaryActions.forEachIndexed { index, action ->
-                        FfpPrimaryButton(action.title, { select(profile.sections.size + index) })
-                    }
-                    if (profile.dashboardStatus.isNotEmpty()) {
-                        FfpDocumentCard("Operational status") {
-                            profile.dashboardStatus.forEach { FfpStatusIndicator("$it · Unavailable") }
-                        }
-                    }
-                    DestinationGrid(profile.sections, select)
-                } else {
-                    FfpDocumentCard(section.title) {
-                        Text(section.description)
-                        if (section.title.startsWith("Synchronization")) {
-                            FfpSyncStatus("Unavailable")
-                        } else {
-                            FfpDataGrid(emptyList(), emptyList(), "No records are loaded in preview.")
-                        }
-                    }
-                }
-            }
-        }
+    if (section == null) {
+        DashboardHome(profile, online && !offline, verifiedName.orEmpty(),
+            when {
+                offline -> "Offline mode · Read-only demo"
+                verifiedName != null -> "AD verified · Read-only demo"
+                else -> "UI Preview"
+            }, back, preview = select)
+        return
     }
-}
-
-@Composable
-private fun DestinationGrid(sections: List<Section>, select: (Int) -> Unit) {
-    BoxWithConstraints {
-        val columns = if (maxWidth >= 800.dp) 3 else if (maxWidth >= 520.dp) 2 else 1
-        Column(verticalArrangement = Arrangement.spacedBy(FfpSpace.medium)) {
-            sections.indices.chunked(columns).forEach { indices ->
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(FfpSpace.medium)) {
-                    indices.forEach { index ->
-                        FfpDashboardCard(sections[index], Modifier.weight(1f)) { select(index) }
-                    }
-                    repeat(columns - indices.size) { Box(Modifier.weight(1f)) }
-                }
-            }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(FfpSpace.xLarge),
+        verticalArrangement = Arrangement.spacedBy(FfpSpace.large)) {
+        FfpTopAppBar(profile.subtitle, "Back to Dashboard", back)
+        FfpStatusIndicator(if (offline) "OFFLINE MODE · READ-ONLY DEMO" else "READ-ONLY PREVIEW", FfpPrimary)
+        FfpDocumentCard(section.title) {
+            Text(section.description)
+            FfpDataGrid(emptyList(), emptyList(), "No records are loaded in preview.")
         }
     }
 }
