@@ -97,17 +97,20 @@ public static partial class WarehouseEndpoints
         }).Produces<WarehouseOption[]>();
         group.MapGet("/{warehouse:long}/inventory", (HttpContext http,long warehouse,
             int? page,int? size,string? search,string? unit,string? condition,DateOnly? from,DateOnly? through,
-            string? sort,long? item,bool? records,string? containerNo,string? category,string? subCategory) => Read(http,new(warehouse,item,false,page ?? 1,size ?? 30,
+            string? sort,long? item,bool? records,string? containerNo,string? category,string? subCategory,
+            DateOnly? receivedFrom,DateOnly? receivedThrough) => Read(http,new(warehouse,item,false,page ?? 1,size ?? 30,
                 string.IsNullOrWhiteSpace(search) ? null : search.Trim(),unit,condition,from,through,sort ?? "name",records ?? false,
                 string.IsNullOrWhiteSpace(containerNo) ? null : containerNo.Trim(),
                 string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
-                string.IsNullOrWhiteSpace(subCategory) ? null : subCategory.Trim()))).Produces<InventoryPage>();
+                string.IsNullOrWhiteSpace(subCategory) ? null : subCategory.Trim(),receivedFrom,receivedThrough))).Produces<InventoryPage>();
         group.MapGet("/{warehouse:long}/inventory/{item:long}", (HttpContext http,long warehouse,long item) =>
             Read(http,new(warehouse,item,false))).Produces<InventoryPage>();
         group.MapGet("/{warehouse:long}/inventory/{item:long}/containers",
-            (HttpContext http,long warehouse,long item,int? page,int? size,string? containerNo) =>
+            (HttpContext http,long warehouse,long item,int? page,int? size,string? containerNo,
+                DateOnly? receivedFrom,DateOnly? receivedThrough) =>
                 Read(http,new(warehouse,item,true,page ?? 1,size ?? 30,
-                    ContainerNo: string.IsNullOrWhiteSpace(containerNo) ? null : containerNo.Trim()))).Produces<InventoryPage>();
+                    ContainerNo: string.IsNullOrWhiteSpace(containerNo) ? null : containerNo.Trim(),
+                    ReceivedFrom: receivedFrom, ReceivedThrough: receivedThrough))).Produces<InventoryPage>();
     }
 
     private sealed record CountDraft;

@@ -109,22 +109,29 @@ internal fun StockColumns(selected: List<StockColumn>, change: (List<StockColumn
 internal fun StockFilters(request: InventoryRequest, apply: (Map<String,String>) -> Unit, close: () -> Unit) {
     var values by remember { mutableStateOf(request.filters) }
     fun valid(key: String) = values[key].isNullOrBlank() || runCatching { LocalDate.parse(values[key]) }.isSuccess
-    val range = values["from"].orEmpty().isBlank() || values["through"].orEmpty().isBlank() ||
-        values.getValue("from") <= values.getValue("through")
+    fun ordered(start: String, end: String) = values[start].isNullOrBlank() || values[end].isNullOrBlank() ||
+        values.getValue(start) <= values.getValue(end)
+    val dates = listOf("from","through","receivedFrom","receivedThrough")
+    val expiry = ordered("from","through")
+    val received = ordered("receivedFrom","receivedThrough")
     AlertDialog(onDismissRequest = close, title = { Text("Filter inventory") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for ((key,label) in listOf("category" to "Category", "subCategory" to "SubCategory",
                 "unit" to "Unit Of Measure", "condition" to "Condition",
-                "containerNo" to "Container No", "from" to "Expiry from (YYYY-MM-DD)", "through" to "Expiry through (YYYY-MM-DD)")) {
+                "containerNo" to "Container No",
+                "receivedFrom" to "Date Received from (YYYY-MM-DD)",
+                "receivedThrough" to "Date Received through (YYYY-MM-DD)",
+                "from" to "Expiry from (YYYY-MM-DD)", "through" to "Expiry through (YYYY-MM-DD)")) {
                 OutlinedTextField(values[key].orEmpty(), { values = values + (key to it.take(80)) },
                     label = { Text(label) }, singleLine = true,
-                    isError = key in listOf("from","through") && !valid(key))
+                    isError = key in dates && !valid(key))
             }
-            if (!range) Text("Check the expiry date range.")
+            if (!received) Text("Check the Date Received range.")
+            if (!expiry) Text("Check the expiry date range.")
             TextButton(onClick = { values = emptyMap() }) { Text("Clear filters") }
         }
     }, confirmButton = {
         TextButton(onClick = { apply(values.mapValues { it.value.trim() }.filterValues { it.isNotEmpty() }) },
-            enabled = valid("from") && valid("through") && range) { Text("Apply") }
+            enabled = dates.all(::valid) && expiry && received) { Text("Apply") }
     }, dismissButton = { TextButton(onClick = close) { Text("Cancel") } })
 }

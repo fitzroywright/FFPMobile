@@ -14,13 +14,14 @@ public record InventoryPage(long WarehouseId, DateTimeOffset RetrievedAt, int Pa
 public record InventoryQuery(long Warehouse, long? Item, bool Containers, int Page = 1, int Size = 30,
     string? Search = null, string? Unit = null, string? Condition = null,
     DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false, string? ContainerNo = null,
-    string? Category = null, string? SubCategory = null)
+    string? Category = null, string? SubCategory = null, DateOnly? ReceivedFrom = null, DateOnly? ReceivedThrough = null)
 {
     public bool Valid => Warehouse > 0 && Item is not <= 0 && (!Containers || Item.HasValue)
         && Page is > 0 and <= 100000 && Size is > 0 and <= 100
         && Search?.Length is not > 120 && Unit?.Length is not > 80 && Condition?.Length is not > 80 && ContainerNo?.Length is not > 80
         && Category?.Length is not > 80 && SubCategory?.Length is not > 80
-        && Sort is "name" or "expiry" or "quantity" && !(Through < From) && Through != DateOnly.MaxValue;
+        && Sort is "name" or "expiry" or "quantity" && !(Through < From) && Through != DateOnly.MaxValue
+        && !(ReceivedThrough < ReceivedFrom) && ReceivedThrough != DateOnly.MaxValue;
 }
 
 public interface IInventoryReader
@@ -133,6 +134,8 @@ WHERE (@id IS NULL OR BatchId=@id)
   AND (@containerNo IS NULL OR ContainerNo=@containerNo)
   AND (@category IS NULL OR Category=@category)
   AND (@subCategory IS NULL OR SubCategory=@subCategory)
+  AND (@receivedFrom IS NULL OR DateReceived>=@receivedFrom)
+  AND (@receivedUntil IS NULL OR DateReceived<@receivedUntil)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
 GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate,Category,SubCategory,SortCode,WarehouseID
@@ -149,6 +152,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
   AND (@containerNo IS NULL OR ContainerNo=@containerNo)
   AND (@category IS NULL OR Category=@category)
   AND (@subCategory IS NULL OR SubCategory=@subCategory)
+  AND (@receivedFrom IS NULL OR DateReceived>=@receivedFrom)
+  AND (@receivedUntil IS NULL OR DateReceived<@receivedUntil)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
   AND (@search IS NULL OR CHARINDEX(@search,Name)>0 OR CHARINDEX(@search,Code)>0
@@ -177,6 +182,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
         Add("@category", SqlDbType.NVarChar, query.Category);
         Add("@subCategory", SqlDbType.NVarChar, query.SubCategory);
         Add("@search", SqlDbType.NVarChar, query.Search);
+        Add("@receivedFrom", SqlDbType.Date, query.ReceivedFrom?.ToDateTime(TimeOnly.MinValue));
+        Add("@receivedUntil", SqlDbType.Date, query.ReceivedThrough?.AddDays(1).ToDateTime(TimeOnly.MinValue));
         Add("@from", SqlDbType.Date, query.From?.ToDateTime(TimeOnly.MinValue));
         Add("@until", SqlDbType.Date, query.Through?.AddDays(1).ToDateTime(TimeOnly.MinValue));
         Add("@offset", SqlDbType.Int, (query.Page-1)*query.Size);

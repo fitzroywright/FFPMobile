@@ -110,7 +110,7 @@ class InventoryRepository @Inject constructor(
                         ?: return@withLock InventoryResult(options,null,false)
                     if (options.none { it.id == id }) throw InventoryDenied()
                     val page = if (request.item != null)
-                        client.containers(token,id,request.item,request.page,request.filters["containerNo"])
+                        client.containers(token,id,request.item,request.page,request.filters)
                     else client.inventory(token,id,request.parameters())
                     val next = snapshot.save(request.copy(warehouse = id),page)
                     persist(next)

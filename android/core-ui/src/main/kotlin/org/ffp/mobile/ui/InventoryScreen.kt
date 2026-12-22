@@ -183,7 +183,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                             StockGridRow(columns,scroll,row,selected?.name.orEmpty(),i % 2 == 1) {
                                 parent = changed
                                 request = InventoryRequest(warehouse,row.batchId ?: row.id,
-                                    filters = request.filters.filterKeys { it == "containerNo" })
+                                    filters = request.filters.filterKeys { it in setOf("containerNo","receivedFrom","receivedThrough") })
                             }
                         }
                     }

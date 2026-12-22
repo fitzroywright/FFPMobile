@@ -298,12 +298,14 @@ public sealed class WarehouseTests
         {
             if (Fail) throw new TimeoutException();
             InventoryRow[] rows = [
-                new(12,"A","Soap","Each","Good",new(2030,1,1),3.25m,null,2m,1,4,"C1","S1",Category:"Supplies",SubCategory:"Hygiene"),
+                new(12,"A","Soap","Each","Good",new(2030,1,1),3.25m,null,2m,1,4,"C1","S1",DateReceived:new(2026,1,31,23,59,59),Category:"Supplies",SubCategory:"Hygiene"),
                 new(13,"B","Soap","Box","Damaged",null,1m,0,1m,1,5,"C2","S2",Category:"Supplies",SubCategory:"Cleaning")
             ];
             var selected = rows.Where(row => (query.Item == null || row.Id == query.Item) &&
                 (query.Category == null || query.Category == row.Category) &&
                 (query.SubCategory == null || query.SubCategory == row.SubCategory) &&
+                (query.ReceivedFrom == null || row.DateReceived >= query.ReceivedFrom.Value.ToDateTime(TimeOnly.MinValue)) &&
+                (query.ReceivedThrough == null || row.DateReceived < query.ReceivedThrough.Value.AddDays(1).ToDateTime(TimeOnly.MinValue)) &&
                 (query.ContainerNo == null || query.ContainerNo == row.Container) &&
                 (query.Unit == null || query.Unit == row.Unit) &&
                 (query.Search == null || row.Name.Contains(query.Search)) &&
@@ -341,6 +343,12 @@ public sealed class WarehouseTests
         var second = await Page("","?page=2&size=1");
         Assert.Equal(2,second.Total);
         Assert.Equal("Box",Assert.Single(second.Rows).Unit);
+        const string day = "?receivedFrom=2026-01-31&receivedThrough=2026-01-31";
+        Assert.Equal("C1", Assert.Single((await Page("",day)).Rows).Container);
+        Assert.Equal("C1", Assert.Single((await Page("/12/containers",day)).Rows).Container);
+        Assert.Empty((await Page("","?receivedFrom=2026-02-01")).Rows);
+        Assert.Empty((await Page("","?receivedThrough=2026-01-30")).Rows);
+        Assert.Equal(HttpStatusCode.BadRequest,(await Get("/1/inventory","?receivedFrom=2026-02-01&receivedThrough=2026-01-31")).StatusCode);
         var filtered = Assert.Single((await Page("","?category=Supplies&subCategory=Cleaning")).Rows);
         Assert.Equal("Supplies",filtered.Category);
         Assert.Equal("Cleaning",filtered.SubCategory);

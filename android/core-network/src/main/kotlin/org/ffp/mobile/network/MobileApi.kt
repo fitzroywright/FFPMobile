@@ -56,7 +56,7 @@ interface MobileApi {
     @GET("api/warehouses/{warehouse}/inventory/{item}/containers")
     suspend fun containers(@Header("Authorization") bearer: String, @retrofit2.http.Path("warehouse") warehouse: Long,
         @retrofit2.http.Path("item") item: Long, @retrofit2.http.Query("page") page: Int,
-        @retrofit2.http.Query("containerNo") containerNo: String?): InventoryPage
+        @retrofit2.http.QueryMap filters: Map<String,String>): InventoryPage
 
     @GET("health")
     suspend fun health(): ApiHealth
