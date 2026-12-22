@@ -212,6 +212,8 @@ private fun InventoryCard(row: InventoryRow) {
             .padding(16.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             Text(row.name, color = navy,fontWeight = FontWeight.Bold,fontSize = 19.sp)
             row.code?.let { Text(it,color = Color(0xFF465574)) }
+            row.category?.takeIf { it.isNotBlank() }?.let { Text("Category: $it",color = navy) }
+            row.subCategory?.takeIf { it.isNotBlank() }?.let { Text("SubCategory: $it",color = navy) }
             Text(row.onHand.quantity() + " " + row.unit + " on hand",color = blue,
                 fontWeight = FontWeight.Bold,fontSize = 18.sp)
             Text("Pending " + row.onOrder.quantity() + " · Available " + row.available.quantity(),color = navy)

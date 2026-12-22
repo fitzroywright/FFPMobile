@@ -298,10 +298,12 @@ public sealed class WarehouseTests
         {
             if (Fail) throw new TimeoutException();
             InventoryRow[] rows = [
-                new(12,"A","Soap","Each","Good",new(2030,1,1),3.25m,null,2m,1,4,"C1","S1"),
-                new(13,"B","Soap","Box","Damaged",null,1m,0,1m,1,5,"C2","S2")
+                new(12,"A","Soap","Each","Good",new(2030,1,1),3.25m,null,2m,1,4,"C1","S1",Category:"Supplies",SubCategory:"Hygiene"),
+                new(13,"B","Soap","Box","Damaged",null,1m,0,1m,1,5,"C2","S2",Category:"Supplies",SubCategory:"Cleaning")
             ];
             var selected = rows.Where(row => (query.Item == null || row.Id == query.Item) &&
+                (query.Category == null || query.Category == row.Category) &&
+                (query.SubCategory == null || query.SubCategory == row.SubCategory) &&
                 (query.ContainerNo == null || query.ContainerNo == row.Container) &&
                 (query.Unit == null || query.Unit == row.Unit) &&
                 (query.Search == null || row.Name.Contains(query.Search)) &&
@@ -339,6 +341,10 @@ public sealed class WarehouseTests
         var second = await Page("","?page=2&size=1");
         Assert.Equal(2,second.Total);
         Assert.Equal("Box",Assert.Single(second.Rows).Unit);
+        var filtered = Assert.Single((await Page("","?category=Supplies&subCategory=Cleaning")).Rows);
+        Assert.Equal("Supplies",filtered.Category);
+        Assert.Equal("Cleaning",filtered.SubCategory);
+        Assert.Empty((await Page("","?category=Other")).Rows);
         Assert.Equal("C2", Assert.Single((await Page("","?containerNo=C2")).Rows).Container);
         Assert.Empty((await Page("","?containerNo=C")).Rows);
         var first = Assert.Single((await Page("","?search=Soap&unit=Each&condition=Good&from=2029-01-01")).Rows);

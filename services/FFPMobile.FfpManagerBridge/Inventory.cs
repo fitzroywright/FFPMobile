@@ -7,16 +7,19 @@ public record WarehouseOption(long Id, string Code, string Name, bool DemoData =
 public record InventoryRow(long Id, string? Code, string Name, string Unit, string? Condition,
     DateTime? Expiry, decimal OnHand, decimal? OnOrder, decimal? Available, int Lines,
     long? ContainerId = null, string? Container = null, string? Serial = null, string? Description = null,
-    string? Purpose = null, string? LotNumber = null, DateTime? DateReceived = null, long? BatchId = null);
+    string? Purpose = null, string? LotNumber = null, DateTime? DateReceived = null, long? BatchId = null,
+    string? Category = null, string? SubCategory = null);
 public record InventoryPage(long WarehouseId, DateTimeOffset RetrievedAt, int Page, int Size,
     int? Total, IReadOnlyList<InventoryRow> Rows, bool DemoData = false);
 public record InventoryQuery(long Warehouse, long? Item, bool Containers, int Page = 1, int Size = 30,
     string? Search = null, string? Unit = null, string? Condition = null,
-    DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false, string? ContainerNo = null)
+    DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false, string? ContainerNo = null,
+    string? Category = null, string? SubCategory = null)
 {
     public bool Valid => Warehouse > 0 && Item is not <= 0 && (!Containers || Item.HasValue)
         && Page is > 0 and <= 100000 && Size is > 0 and <= 100
         && Search?.Length is not > 120 && Unit?.Length is not > 80 && Condition?.Length is not > 80 && ContainerNo?.Length is not > 80
+        && Category?.Length is not > 80 && SubCategory?.Length is not > 80
         && Sort is "name" or "expiry" or "quantity" && !(Through < From) && Through != DateOnly.MaxValue;
 }
 
@@ -117,25 +120,29 @@ SELECT BatchId AS Id, CASE WHEN COUNT(*)=1 THEN MAX(Code) END AS Code,
        SUM(OnHand) AS OnHand,
        CASE WHEN COUNT(OnOrder)=COUNT(*) THEN SUM(OnOrder) END AS OnOrder,
        CASE WHEN COUNT(Available)=COUNT(*) THEN SUM(Available) END AS Available,
-       COUNT(*) AS Lines, COUNT(*) OVER() AS Total
+       COUNT(*) AS Lines, COUNT(*) OVER() AS Total, Category, SubCategory
 FROM Batches
 WHERE (@id IS NULL OR BatchId=@id)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
   AND (@containerNo IS NULL OR ContainerNo=@containerNo)
+  AND (@category IS NULL OR Category=@category)
+  AND (@subCategory IS NULL OR SubCategory=@subCategory)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
-GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate
+GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate,Category,SubCategory
 HAVING @search IS NULL OR MAX(CASE WHEN CHARINDEX(@search,Name)>0 OR CHARINDEX(@search,Code)>0
    OR CHARINDEX(@search,Description)>0 THEN 1 ELSE 0 END)=1
 """;
     private const string Detail = """
 SELECT ID,Code,Name,UnitName,ConditionName,ExpiryDate,OnHand,OnOrder,Available,
-       ContainerID,ContainerNo,SerialNo,Description,Purpose,LotNo,DateReceived,BatchId,COUNT(*) OVER() AS Total
+       ContainerID,ContainerNo,SerialNo,Description,Purpose,LotNo,DateReceived,BatchId,COUNT(*) OVER() AS Total, Category, SubCategory
 FROM Batches WHERE (@id IS NULL OR BatchId=@id)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
   AND (@containerNo IS NULL OR ContainerNo=@containerNo)
+  AND (@category IS NULL OR Category=@category)
+  AND (@subCategory IS NULL OR SubCategory=@subCategory)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
   AND (@search IS NULL OR CHARINDEX(@search,Name)>0 OR CHARINDEX(@search,Code)>0
@@ -161,6 +168,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
         Add("@unit", SqlDbType.NVarChar, query.Unit);
         Add("@condition", SqlDbType.NVarChar, query.Condition);
         Add("@containerNo", SqlDbType.NVarChar, query.ContainerNo);
+        Add("@category", SqlDbType.NVarChar, query.Category);
+        Add("@subCategory", SqlDbType.NVarChar, query.SubCategory);
         Add("@search", SqlDbType.NVarChar, query.Search);
         Add("@from", SqlDbType.Date, query.From?.ToDateTime(TimeOnly.MinValue));
         Add("@until", SqlDbType.Date, query.Through?.AddDays(1).ToDateTime(TimeOnly.MinValue));
@@ -181,7 +190,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
                 details ? Text(10) : null,details ? Text(11) : null,details ? Text(12) : null,
                 details ? Text(13) : null, details ? Text(14) : null,
                 details && !r.IsDBNull(15) ? r.GetDateTime(15) : null,
-                details ? Convert.ToInt64(r[16]) : null));
+                details ? Convert.ToInt64(r[16]) : null,
+                r["Category"] as string, r["SubCategory"] as string));
         }
         return new(query.Warehouse,DateTimeOffset.UtcNow,query.Page,query.Size,total,rows);
     }

@@ -20,6 +20,7 @@ import java.time.LocalDate
 internal enum class StockColumn(val label: String, val width: Int, val numeric: Boolean = false,
     val record: Boolean = false) {
     Warehouse("Warehouse",160), Name("Name",235), Code("Item code",150,record = true), Description("Description",300,record = true),
+    Category("Category",185), SubCategory("SubCategory",200),
     Unit("Unit of Measure",145), Purpose("Purpose",165,record = true),
     OnHand("OnHand",125,true), OnOrder("Pending",125,true), Available("Available",125,true),
     Expiry("Expiry Date",140), Condition("Condition",145), Lot("Lot Number",150,record = true),
@@ -30,6 +31,8 @@ internal enum class StockColumn(val label: String, val width: Int, val numeric: 
         Name -> row.name
         Code -> row.code
         Description -> row.description
+        Category -> row.category
+        SubCategory -> row.subCategory
         Unit -> row.unit
         Purpose -> row.purpose
         OnHand -> row.onHand.quantity()
@@ -108,7 +111,8 @@ internal fun StockFilters(request: InventoryRequest, apply: (Map<String,String>)
         values.getValue("from") <= values.getValue("through")
     AlertDialog(onDismissRequest = close, title = { Text("Filter inventory") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            for ((key,label) in listOf("unit" to "Unit of Measure", "condition" to "Condition",
+            for ((key,label) in listOf("category" to "Category", "subCategory" to "SubCategory",
+                "unit" to "Unit of Measure", "condition" to "Condition",
                 "containerNo" to "Container No", "from" to "Expiry from (YYYY-MM-DD)", "through" to "Expiry through (YYYY-MM-DD)")) {
                 OutlinedTextField(values[key].orEmpty(), { values = values + (key to it.take(80)) },
                     label = { Text(label) }, singleLine = true,
