@@ -1,0 +1,21 @@
+#!/bin/bash
+# Use a private, short-lived Kerberos cache and leave existing tickets untouched.
+set -euo pipefail
+umask 077
+[[ $EUID != 0 ]] || { echo 'Run as your own login without sudo.'; exit 2; }
+tmp=$(mktemp -d)
+export KRB5CCNAME="FILE:$tmp/ticket"
+trap 'kdestroy 2>/dev/null || true; rmdir "$tmp" || true' EXIT
+kinit -l 5m FWright@FFTPJ.LOCAL
+/opt/mssql-tools18/bin/sqlcmd -E -Nm -S tcp:jmdb01.fftpj.local,1433 -d FFP -K ReadOnly -b -l 8 -t 10 -W -Q "
+SET NOCOUNT ON;
+IF DB_NAME() <> 'FFP' THROW 50000, 'FFP test database required', 1;
+SELECT u.UserName, u.IsActive, CASE WHEN EXISTS (
+ SELECT 1 FROM PermissionPolicyUserUsers_PermissionPolicyRoleRoles l
+ JOIN PermissionPolicyRole r ON r.Oid=l.Roles
+ WHERE l.Users=u.Oid AND r.GCRecord IS NULL AND r.IsAdministrative=1
+) THEN 'Yes' ELSE 'No' END AS XafAdministrator
+FROM PermissionPolicyUser u
+JOIN PermissionUsers p ON p.Oid=u.Oid
+WHERE u.GCRecord IS NULL AND u.UserName=N'FWright';
+IF @@ROWCOUNT <> 1 THROW 50001, 'Expected exactly one FWright XAF identity', 1;"

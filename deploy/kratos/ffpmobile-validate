@@ -16,6 +16,7 @@ try:
     c=json.loads(p.read_text())
     check(not c.get("ConnectionStrings") and not c.get("Development") and not c.get("Kestrel")
           and not c.get("Urls"), "Remove server overrides and inline connection strings")
+    check(c.get("Kratos",{}).get("Database") in ("FFP","FFPJM"),"Explicit database required")
     erp=c["FfpManager"]
     check(not erp.get("DemoData") and not erp.get("UseXafAdministrativeRoles"),"Require operational XAF decisions")
     for a in (erp,erp["Applications"]["field-officers"],erp["Applications"]["security-post"]):
@@ -30,6 +31,8 @@ try:
     s=provider["Settings"]
     check(provider["Type"]=="OpenBao" and s["Enabled"] and s["RequireHttps"] and s["RoleId"]
           and s["RequireSecretIdFileInProduction"] and not s["DeleteSecretIdFileAfterRead"],"Check OpenBao bootstrap")
+    if c["Kratos"]["Database"]=="FFP":
+        check(s.get("BasePath")=="aegis/ffpmobile-test","FFP test OpenBao path required")
     https(s["Address"])
     protected(pathlib.Path(s["SecretIdFile"]))
     if c.get("Offline",{}).get("PrivateKeyPath"): protected(pathlib.Path(c["Offline"]["PrivateKeyPath"]))

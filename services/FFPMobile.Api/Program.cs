@@ -72,7 +72,7 @@ builder.Services.AddSingleton<IInventoryReader>(sp => new ManagerInventoryReader
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
     }
     return KratosDeployment.Connection(await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
-        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct),kratos);
+        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct),kratos,configuration["Kratos:Database"]);
 }, trustDevelopmentCertificate: builder.Environment.IsDevelopment() &&
     !configuration.GetValue<bool>("Ingress:TrustLoopbackProxy") &&
     configuration.GetValue<bool>("Development:TrustInventorySqlCertificate")));
@@ -86,7 +86,7 @@ if (configuration.GetValue<bool>("StockCount:EnableProcessing"))
         if (localTest) return configuration.GetConnectionString("FfpManager")
             ?? throw new InvalidOperationException("Missing FFP test connection");
         return KratosDeployment.Connection(await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
-            configuration["StockCount:ConnectionSecret"] ?? "ffpmobile-count-processor",ct),kratos);
+            configuration["StockCount:ConnectionSecret"] ?? "ffpmobile-count-processor",ct),kratos,configuration["Kratos:Database"]);
     },sp.GetRequiredService<IWarehousePermissionSource>(),localTest));
 }
 var erp = configuration.GetSection("FfpManager");

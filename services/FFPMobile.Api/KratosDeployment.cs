@@ -7,15 +7,15 @@ namespace FFPMobile.Api;
 
 public static class KratosDeployment
 {
-    public static string Connection(string value,bool enforce)
+    public static string Connection(string value,bool enforce,string? target="FFPJM")
     {
         if (!enforce) return value;
         var sql=new SqlConnectionStringBuilder(value);
         var host=sql.DataSource;
         if (host.StartsWith("tcp:",StringComparison.OrdinalIgnoreCase)) host=host[4..];
         if (host.EndsWith(",1433",StringComparison.Ordinal)) host=host[..^5];
-        if (!string.Equals(host,"jmdb01.fftpj.local",StringComparison.OrdinalIgnoreCase) ||
-            !string.Equals(sql.InitialCatalog,"FFPJM",StringComparison.OrdinalIgnoreCase) ||
+        if (target is not ("FFP" or "FFPJM") || !string.Equals(host,"jmdb01.fftpj.local",StringComparison.OrdinalIgnoreCase) ||
+            !string.Equals(sql.InitialCatalog,target,StringComparison.OrdinalIgnoreCase) ||
             sql.TrustServerCertificate || sql.AttachDBFilename.Length!=0 || sql.FailoverPartner.Length!=0 ||
             !string.IsNullOrEmpty(sql.HostNameInCertificate))
             throw new InvalidOperationException("Invalid Kratos database target or certificate policy.");
@@ -31,6 +31,8 @@ public static class KratosDeployment
     {
         var config=app.Configuration;
         if (!config.GetValue<bool>("Kratos:Enabled")) return;
+        if (config["Kratos:Database"] is not ("FFP" or "FFPJM"))
+            throw new InvalidOperationException("Explicit Kratos database required.");
         if (!app.Environment.IsProduction() || !config.GetValue<bool>("Ingress:TrustLoopbackProxy") ||
             config.GetValue<bool>("FfpManager:DemoData") || config.GetValue<bool>("Development:UseFfpCountTestUser") ||
             config.GetValue<bool>("Development:TrustInventorySqlCertificate"))

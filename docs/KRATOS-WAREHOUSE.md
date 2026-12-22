@@ -43,7 +43,7 @@ Preparation creates only the mobile identity, directories, service and deploymen
 - Supply administrator IDs and verified Common.Security account bindings. Provision the existing offline signing key corresponding to the Android verification key via Offline:PrivateKeyPath if offline access is commissioned. Never generate a replacement key during deployment.
 - Configure all three XAF evaluator HTTPS origins and Bindings dictionaries in the protected settings. Each account maps to DirectoryId, SubjectId and UserId. The evaluators must serve /v1/warehouse, /v1/field-officers and /v1/security-post permission and readiness routes. Confirm actual grants with the permission-service operator. Verify both LDAPS controllers using trusted certificates. Do not enable mock login or the development SQL user.
 - Provision a dedicated production OpenBao AppRole using the restricted KV v2 policy ffpmobile-openbao.hcl. Use approved secure input to create the evaluator bearer and inventory connection secrets. Supply RoleId and the protected SecretId file, owned by root and readable by the mobile service group only (0640). Arrange credential rotation and test reauthentication after restart. Do not use a short-lived SecretId without rotation. Never put keys in the bundle, GoCD variables printed in logs, or Git.
-- The Kratos target is JMDB01.fftpj.local TCP 1433, database FFPJM. Require the SQL server certificate chain and hostname to validate. Use separate read-only and count-processing identities. Keep StockCount:EnableProcessing false until the DBA verifies the reviewed history and correction schema, role and procedures exist in FFPJM and approves writes. The two SQL migrations in this repository are FFP test only. Never run them against FFPJM. Grant the separate count policy only after commissioning. Readiness with writes enabled verifies the processor's restricted access and required objects. An inventory-only deployment does not certify Stock Count processing.
+- The production target is JMDB01.fftpj.local TCP 1433, database FFPJM. The initial test deployment uses FFP on the same server. Require the SQL server certificate chain and hostname to validate. Use separate read-only and count-processing identities. Keep StockCount:EnableProcessing false until the DBA verifies the reviewed history and correction schema, role and procedures exist in FFPJM and approves writes. The two SQL migrations in this repository are FFP test only. Never run them against FFPJM. Grant the separate count policy only after commissioning. Readiness with writes enabled verifies the processor's restricted access and required objects. An inventory-only deployment does not certify Stock Count processing.
 
 ```bash
 sudo /usr/local/sbin/ffpmobile-validate
@@ -69,7 +69,7 @@ From LAN and VPN, verify private DNS and normal certificate validation, then GET
 ### Transition from an existing private update host
 
 For the first Bridge activation on a host already running ffpmobile-updates, stage the
-release with -StageOnly. Place deploy/updates/updates.nginx beside activate-with-updates
+release with -StageOnly. The staging script places deploy/updates/updates.nginx beside activate-with-updates
 in the staged kratos directory. Review the staged files and compare against the approved
 build before running administrative commands. Run sudo python3 -I check-bridge-settings.py
 for presence checks and sudo /usr/local/sbin/ffpmobile-validate for protected settings.
@@ -79,3 +79,32 @@ enable-approved-proxy. This preserves the existing client list and download loca
 checks all manifests, and runs the standard release helper with readiness checks.
 The original nginx site is backed up and restored on activation failure.
 For later releases use the normal deployment procedure.
+
+### FFP test commissioning
+
+Keep the test origin isolated from production. Use an independent production origin and device store
+for FFPJM. Preserve test caches and outstanding submissions. The server requires an explicit
+Kratos:Database of FFP or FFPJM, checks both connection targets and rejects mismatched count classifications.
+The FFP wire classification is for cache and submission isolation. AD and XAF remain mandatory.
+
+1. Stage using Deploy-FFPMobile-Kratos.ps1 -StageOnly. For first boot only, run tools/InitialDeviceAdmin
+   with a fresh private folder, AD login, verified domain objectGUID and user objectGUID.
+   Transfer only accounts.db via SSH to the restricted staging folder. Verify its SHA256 independently.
+   Run sudo python3 -I prepare-ffp-test.py LOGIN SHA256 once. Never replace a populated account store.
+2. For the initial FWright check run bash check-ffp-identity without sudo. This checks FFP using a
+   temporary interactive Kerberos session. It does not assign roles.
+3. The OpenBao administrator must create an independent ffpmobile-test policy from
+   ffpmobile-test-openbao.hcl and a dedicated AppRole with that policy and default.
+   Populate secret/aegis/ffpmobile-test/{ffpmobile-inventory-readonly,ffpmobile-xaf-service-token}
+   using KV v2, field value. Use a least-privilege SQL login, trusted TLS and a dedicated XAF bearer.
+   Plan rotation for a restart-capable SecretID. The installer performs a validation login and
+   revokes that token. Run sudo python3 -I install-test-approle.py using the protected prompts.
+4. In protected settings configure approved HTTPS permission origins and verified bindings per app.
+   The service needs /v1/{warehouse,field-officers,security-post}/ready and /permissions.
+   Never substitute the Request Portal Bridge. Bind the Common.Security account ID to
+   DirectoryId, SubjectId and XAF UserId. A device administrator has no implicit staff access.
+5. After configuration review run sudo bash commission-ffp from the staged kratos directory.
+   This checks the read-only test profile and installs the updated validator before transitioning
+   the existing private update site. Confirm health/ready, approve each device using authenticated
+   administration, then test AD sign-in, authorized inventory and count reads. Count writes require
+   separate processor commissioning. Do not post counts or run production migrations.

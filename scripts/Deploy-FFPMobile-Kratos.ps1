@@ -50,6 +50,7 @@ if (!$ActivateRelease) {
     Invoke-KratosCommand "umask 077; mkdir -p ffpmobile-staging && mkdir $remote"
     Invoke-Checked scp ($sshOptions + @('-o',"User=$UserName",'-r',$bundle,"$bundle.sha256",
         (Join-Path $root 'deploy\kratos'),"${HostName}:$remote/"))
+    Invoke-Checked scp ($sshOptions + @('-o',"User=$UserName",(Join-Path $root 'deploy\updates\updates.nginx'),"${HostName}:$remote/kratos/"))
     Invoke-KratosCommand "set -e; cd $remote; sha256sum -c app.tar.gz.sha256; for f in kratos/ffpmobile-bootstrap kratos/ffpmobile-probe kratos/aegis-deploy-ffpmobile; do bash -n `"`$f`"; done; dotnet --list-runtimes | grep '^Microsoft.AspNetCore.App 11\.'"
     Write-Host "Staged $release under ~/$remote"
     if ($StageOnly) { return }

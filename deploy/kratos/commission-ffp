@@ -1,0 +1,27 @@
+#!/bin/bash
+# Run only after the approved XAF settings and AppRole have been provisioned.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+[[ $EUID == 0 && ! -e /opt/aegis-ffpmobile-services/current ]]
+python3 -I check-bridge-settings.py
+python3 -I ffpmobile-validate
+python3 -I - <<'PY'
+import json,pathlib
+c=json.loads(pathlib.Path('/etc/aegis/ffpmobile/appsettings.private.json').read_text())
+if c['Kratos']['Database']!='FFP' or c['StockCount']['EnableProcessing']:
+    raise SystemExit("Expected read-only FFP commissioning settings")
+PY
+dest=/usr/local/sbin/ffpmobile-validate
+backup=$(mktemp /usr/local/sbin/ffpmobile-validate.before-ffp.XXXXXX)
+cp -p "$dest" "$backup"
+echo "Validator backup: $backup"
+restore() {
+    trap - ERR
+    cp -p "$backup" "$dest"
+    exit 1
+}
+trap restore ERR
+install -o root -g root -m 0755 ffpmobile-validate "$dest"
+runuser -u aegis-ffpmobile-services -- "$dest"
+bash activate-with-updates
+trap - ERR

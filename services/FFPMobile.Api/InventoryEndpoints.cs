@@ -12,8 +12,14 @@ public static partial class WarehouseEndpoints
         catch (Exception) when (!ct.IsCancellationRequested) { return false; }
     }
 
-    private static bool DemoData(HttpContext http) =>
-        http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("FfpManager:DemoData");
+    private static bool DemoData(HttpContext http)
+    {
+        var config = http.RequestServices.GetRequiredService<IConfiguration>();
+        // The wire flag partitions test submissions and drafts. Authentication stays unchanged.
+        return config.GetValue<bool>("Kratos:Enabled")
+            ? config["Kratos:Database"] == "FFP"
+            : config.GetValue<bool>("FfpManager:DemoData");
+    }
 
     // A compatibility check only. Signed device and user permissions are independently required.
     public static bool MeetsWriteVersion(long minimum, string version) =>
