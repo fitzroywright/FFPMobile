@@ -65,3 +65,17 @@ These are alternatives for staged activation, subsequent deployment, and rollbac
 Verify the service is enabled and active, then run /usr/local/sbin/ffpmobile-probe. Inspect journalctl -u aegis-ffpmobile-services and journalctl -u ffpmobile-monitor.service. The monitor runs every five minutes. Route unit failures and sustained 401, 429 or 503 responses through approved monitoring. Use the restricted /health/version response for release ID, application version and process uptime. Verify a controlled restart before cutover. Coordinate any later production restart with the service owner.
 
 From LAN and VPN, verify private DNS and normal certificate validation, then GET /health and /health/ready. Check that unauthenticated inventory requests fail. Using approved physical or emulator installations verify enrollment, AD login, effective permissions for each app, session renewal and expiry, an allowed and a denied warehouse, inventory search and details, and the unposted count list and /api/warehouses/stock-counts/status. Never submit a live count as a deployment check. Record access denials and check that public and admin endpoints remain restricted.
+
+### Transition from an existing private update host
+
+For the first Bridge activation on a host already running ffpmobile-updates, stage the
+release with -StageOnly. Place deploy/updates/updates.nginx beside activate-with-updates
+in the staged kratos directory. Review the staged files and compare against the approved
+build before running administrative commands. Run sudo python3 -I check-bridge-settings.py
+for presence checks and sudo /usr/local/sbin/ffpmobile-validate for protected settings.
+Provision the authorized evaluator, bindings, device administrators and secrets before activation.
+Use sudo bash activate-with-updates from the staged kratos directory instead of running
+enable-approved-proxy. This preserves the existing client list and download locations,
+checks all manifests, and runs the standard release helper with readiness checks.
+The original nginx site is backed up and restored on activation failure.
+For later releases use the normal deployment procedure.

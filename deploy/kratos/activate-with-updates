@@ -1,0 +1,55 @@
+#!/bin/bash
+# Run from a verified release's kratos directory on the first transition from updates only.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+[[ $EUID == 0 ]]
+release=$(basename "$(dirname "$PWD")")
+[[ $release =~ ^[0-9a-f]{32}$ ]]
+site=/etc/nginx/sites-available/ffpmobile-updates
+live=/etc/nginx/sites-enabled/ffpmobile-updates
+[[ $(readlink -f "$live") == "$site" && -f $site && ! -L $site ]]
+[[ ! -e /opt/aegis-ffpmobile-services/current ]]
+(cd .. && sha256sum -c app.tar.gz.sha256)
+/usr/local/sbin/ffpmobile-validate
+runuser -u aegis-ffpmobile-services -- /usr/local/sbin/ffpmobile-validate
+nginx -t
+backup=$(mktemp /etc/nginx/sites-available/ffpmobile-original.XXXXXXXX)
+cp -p "$site" "$backup"
+echo "Original site retained at $backup"
+tmp=$(mktemp /etc/nginx/sites-available/ffpmobile-next.XXXXXXXX)
+trap 'if [[ -f $tmp ]]; then unlink "$tmp"; fi' EXIT
+python3 - "$backup" "$tmp" <<'PY'
+import pathlib,sys,re,ipaddress
+source=pathlib.Path(sys.argv[1]).read_text()
+template=pathlib.Path("mobile-api.ffpja.org.bridge.conf").read_text()
+start=source.index("    allow 127.0.0.1;")
+end=source.index("    location / { return 503; }")
+private=source[start:end]
+acl,updates=private.split("    deny all;\n",1)
+for line in acl.splitlines():
+    network=ipaddress.IPv4Network(re.fullmatch(r"    allow ([0-9./]+);",line)[1])
+    assert network.is_private
+assert updates.strip()==pathlib.Path("updates.nginx").read_text().strip()
+marker="    allow 127.0.0.1;\n    include /etc/nginx/snippets/ffpmobile-allow.conf;\n    deny all;"
+assert template.count(marker)==1
+pathlib.Path(sys.argv[2]).write_text(template.replace(marker,private))
+PY
+chmod 644 "$tmp"
+restore() {
+    trap - ERR INT TERM
+    cp -p "$backup" "$site"
+    nginx -t && systemctl reload nginx
+    exit 1
+}
+trap restore ERR INT TERM
+mv -T "$tmp" "$site"
+nginx -t
+systemctl reload nginx
+sleep 1
+for pkg in warehouse fieldofficers security; do
+    route=updates/org.ffp.mobile.$pkg/stable/latest.signed
+    curl --noproxy '*' -fsS --max-time 12 --resolve mobile-api.ffpja.org:443:127.0.0.1 "https://mobile-api.ffpja.org/$route" | cmp - "/srv/ffpmobile-updates/$route"
+done
+/usr/local/sbin/aegis-deploy-ffpmobile deploy "$release" < ../app.tar.gz
+trap - ERR INT TERM
+echo "Bridge and update routes verified"
