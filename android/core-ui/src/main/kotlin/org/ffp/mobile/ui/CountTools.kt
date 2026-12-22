@@ -84,7 +84,7 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
         AlertDialog(onDismissRequest = { matches = null },title = { Text("Select count line") },text = {
             LazyColumn(Modifier.heightIn(max = 350.dp)) {
                 items(rows) { row ->
-                    Text(row.identification() + " · Count " + (quantities[row.id] ?: "—"),
+                    Text(row.identification() + " · Count " + (quantities[row.id] ?: "0"),
                         Modifier.fillMaxWidth().clickable { matches = null; locate(row) }.padding(vertical = 14.dp))
                     HorizontalDivider()
                 }
@@ -119,8 +119,9 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
         val u = sheet.units.orEmpty().find { it.id == unit }
         val c = sheet.conditions.orEmpty().find { it.id == condition }
         val dateOk = expiry.isEmpty() || runCatching { LocalDate.parse(expiry).year in 1753..9999 }.getOrDefault(false)
-        val valid = quantity.matches(Regex("[0-9]+([.][0-9]{1,4})?")) &&
-            quantity.toBigDecimalOrNull()?.let { it <= java.math.BigDecimal("922337203685477.5807") } == true
+        val effectiveQuantity = quantity.ifEmpty { "0" }
+        val valid = effectiveQuantity.matches(Regex("[0-9]+([.][0-9]{1,4})?")) &&
+            effectiveQuantity.toBigDecimalOrNull()?.let { it <= java.math.BigDecimal("922337203685477.5807") } == true
         AlertDialog(onDismissRequest = { selection = null },title = { Text("Add count item") },text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text("Code " + (product.code ?: "—"))
@@ -129,7 +130,7 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
                 ReferenceSelector("Unit",sheet.units.orEmpty(),u) { unit = it }
                 ReferenceSelector("Condition",sheet.conditions.orEmpty(),c) { condition = it }
                 OutlinedTextField(expiry,{ expiry = it.take(10) },label = { Text("Expiry (YYYY-MM-DD)") },isError = !dateOk)
-                OutlinedTextField(quantity,{ quantity = it.take(40) },label = { Text("Count") },singleLine = true,
+                OutlinedTextField(quantity,{ quantity = it.take(40) },placeholder = { Text("0") },label = { Text("Count") },singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = quantity.isNotBlank() && !valid)
             }
@@ -140,7 +141,7 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
                     unitId = unit,unit = u?.name,conditionId = condition,condition = c?.name,
                     expiry = expiry.ifEmpty { null })
                 val existing = sheet.items.firstOrNull { it.sameStock(line) }
-                if (existing != null) duplicate = existing else { selection = null; add(line,quantity) }
+                if (existing != null) duplicate = existing else { selection = null; add(line,effectiveQuantity) }
             }) { Text("Add") }
         },dismissButton = { TextButton(onClick = { selection = null }) { Text("Cancel") } })
     }

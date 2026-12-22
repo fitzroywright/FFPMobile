@@ -4,6 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class CountDraftTest {
+    @Test fun defaultZerosPreserveManualCountsAndNewItems() {
+        val edits = mapOf(2L to "42.7500", 3L to "0")
+        assertEquals(mapOf(1L to "0", 2L to "42.7500", 3L to "0", -1L to "0"),
+            physicalSnapshot(listOf(1L,2L,3L,-1L), edits))
+        assertEquals(mapOf(1L to "0"), physicalSnapshot(listOf(1L), emptyMap()))
+        assertTrue(runCatching { physicalSnapshot(listOf(1L), edits) }.isFailure)
+        assertTrue(runCatching { physicalSnapshot(listOf(1L), mapOf(1L to "bad")) }.isFailure)
+    }
     @Test fun physicalQuantities() {
         for (text in listOf("", "0", "0.0", "922337203685477.5807"))
             assertTrue(validPhysical(text))

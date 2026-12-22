@@ -86,17 +86,16 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
             !sheet.canSubmit || sheet.stageId.isNullOrBlank() || sheet.revision.isNullOrBlank() ||
                 sheet.requireComplete == null -> "FFP Manager has not authorized a counting stage and submission policy."
             !safe -> "Finish saving valid quantities first."
-            edits.isEmpty() -> "Enter a quantity before submitting."
-            sheet.items.any { it.clientId != null && it.id !in edits } -> "Complete the new items."
-            missing > 0 && sheet.requireComplete == true -> "Count all lines before submitting."
+            sheet.items.isEmpty() -> "This sheet has no items."
             else -> null
         }
         AlertDialog(onDismissRequest = { confirming = false },title = { Text("Submit for Processing") },
             text = { Column {
                 Text(sheet.header.number + " · " + sheet.header.warehouse)
                 Text("Existing lines " + sheet.header.lines + " · Added " + added)
-                Text("Counted " + edits.size + " · Uncounted " + missing)
-                Text(issue ?: "Queue this snapshot for FFP Manager? Uncounted lines remain unchanged.")
+                Text("Entered " + edits.size + " · Defaulted to zero " + missing)
+                if (missing > 0) Text("Untouched lines will be submitted as zero.")
+                Text(issue ?: "Queue this snapshot for FFP Manager?")
             } },confirmButton = { TextButton(enabled = issue == null && !locked,onClick = {
                 confirming = false
                 submitting = true
@@ -216,7 +215,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                 }
             }
         }
-        if (sheet != null) Text(edits.size.toString() + " / " + sheet.items.size + " counted",color = ink)
+        if (sheet != null) Text(edits.size.toString() + " / " + sheet.items.size + " entered",color = ink)
         if (sheet == null) {
             val shown = headers.filter { row ->
                 (warehouse == null || row.warehouseId == warehouse) &&
@@ -260,13 +259,13 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                                 fontSize = 13.sp,lineHeight = 16.sp)
                             if (expanded) Text(listOfNotNull(line.description,line.condition,line.expiry).joinToString(" · "),fontSize = 13.sp)
                         }
-                        val value = edits[line.id].orEmpty()
+                        val value = edits[line.id] ?: if (active == line.id) "" else "0"
                         OutlinedTextField(value,{ next ->
                             if (next.length <= 40 && next.matches(Regex("[0-9]+([.][0-9]*)?|"))) save(line.id,next)
                         },Modifier.width(110.dp).focusRequester(field).onFocusChanged {
                             if (it.isFocused) active = line.id else if (active == line.id) active = null
                         }.semantics { contentDescription = "Count for " + line.name },
-                            label = { Text("Count") },readOnly = locked,singleLine = true,isError = line.id in failures,
+                            placeholder = { Text("0") },label = { Text("Count") },readOnly = locked,singleLine = true,isError = line.id in failures,
                             textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.End),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal,imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { input = ""; buffer.clear(); target = null; searchFocus.requestFocus() }))

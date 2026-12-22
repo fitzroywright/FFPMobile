@@ -33,7 +33,7 @@ Follow INVENTORY.md to run the API and configure the HTTPS origin. Run app-wareh
 
 Use Find Code for an exact string, a keyboard scanner with Enter or Scan for a single camera capture. Keep leading zeros. Choose between matching lines by description, unit, condition and expiry. The downloaded warehouse catalogue supports offline lookup. Reopen online to refresh it. A missing mapping does not prove that a product does not exist. Add Item requires an explicit grant and a catalogue entry. Choose valid reference IDs. A duplicate offers Open Existing Item or Cancel. No master records are created.
 
-Count accepts 0 through 922337203685477.5807 with at most four decimal places. Blank is uncounted. Save Progress closes the local draft. Reopen under the same account and origin. Room migration 1 to 2 preserves existing downloads and quantities. A staged draft is partitioned by window and revision. Retain conflicting data for review. Never clear application storage as a recovery procedure.
+Count accepts 0 through 922337203685477.5807 with at most four decimal places. Untouched and cleared lines default to zero. Progress tracks entered quantities separately. Confirmation shows the number of defaults and the snapshot includes every line, including default zeros. Save Progress closes the local draft. Reopen under the same account and origin. Room migration 1 to 2 preserves existing downloads and quantities. A staged draft is partitioned by window and revision. Retain conflicting data for review. Never clear application storage as a recovery procedure.
 
 ## Processing contract and release gate
 
@@ -43,14 +43,14 @@ Submit for Processing requires an authorized open window and an explicit complet
 
 ## FFP Manager decision required before writes
 
-FFP.Module/DataOperations/StockCount.cs initializes all three quantities from OnHand in DEBUG preparation. The legacy InventoryData import uses file order and matches only name and unit. Neither establishes an active stage. PostCountSheet consumes FinalCount and can adjust balances. The Bridge never calls it.
+FFP.Module/DataOperations/StockCount.cs initializes all three quantities from OnHand in DEBUG preparation. The legacy InventoryData import uses file order and matches only name and unit. Neither establishes an active stage. Only FFP Manager posts count sheets and adjusts balances. The Bridge must never call PostCountSheet or write to inventory tables. Limit business writes to count sheet items. Keep headers read-only and use a restricted operation with no inventory write privileges. Audit and receipt metadata must remain separate from inventory.
 
 Prepared lines lack a dependable Code in the sampled FFP data. The reader maps Inventory.Code using the preparation grouping of warehouse, name, description, unit ID, condition ID and expiry. Preserve multiple codes for a group. ProductNo and serial numbers are not barcode substitutes. CountSheetItems does not identify a container or serial. No evidence supports assigning a unique inventory row to an ambiguous group.
 
 Proposed test-only extension, pending business approval
 
-1. An authorized FFP Manager supervisor explicitly opens First, Second or Final for a sheet with a unique window identifier and revision. Never infer a stage from balances. Decide whether to require all lines and whether corrections require a new window.
-2. Implement ICountProcessing using a secured Manager operation. Within one transaction lock and recheck the unposted sheet, permissions, active window, line identities, references and revision. Reject stale or conflicting snapshots. Write only the authorized count field and approved new lines. Skip omitted quantities.
+1. Use verified accepted submission history per sheet across all users. The first acceptance writes FirstCount and FinalCount. Every subsequent distinct acceptance writes SecondCount and FinalCount, preserving FirstCount. Resolve retries by receipt before planning writes. Unknown legacy history blocks submission. Mobile supplies all lines with zero defaults.
+2. Implement ICountProcessing using a secured Manager operation. Within one transaction lock and recheck the unposted sheet, permissions, active window, line identities, references and revision. Reject stale or conflicting snapshots. Recheck ExpectedPriorSubmissions and apply only non-null planned fields, including explicit zeros. Advance the sheet revision atomically.
 3. Persist audit, submission ID, actor, device, payload fingerprint, stage, revision, timestamp and new line ID mappings atomically. Return the original receipt for an identical retry and reject changed content under a reused ID. Keep the inventory SQL reader read-only.
 4. Before rollout test concurrent requests, rollback, response loss, replay, stage changes and prior quantity preservation against a designated isolated sheet. Reconcile Android receipts with Manager and verify unchanged balances. Test physical camera and keyboard scanners separately.
 

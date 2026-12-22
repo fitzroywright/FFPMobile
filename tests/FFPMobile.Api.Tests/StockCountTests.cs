@@ -5,6 +5,24 @@ namespace FFPMobile.Tests;
 
 public sealed class StockCountTests
 {
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(500)]
+    public void CountDestinationsFollowAcceptedSheetHistory(long prior)
+    {
+        var id = Guid.NewGuid();
+        var snapshot = new CountSubmission(1,Guid.NewGuid(),2,5,"opaque","rev",false,
+            DateTimeOffset.UtcNow,[new(1,"42.7501")],[new(id,2,null,"Soap",null,1,2,null,"0")]);
+        var writes = CountWrites.Plan(snapshot,prior);
+        Assert.Equal(prior == 0 ? new CountFields(42.7501m,null,42.7501m)
+            : new CountFields(null,42.7501m,42.7501m), writes.Existing[1]);
+        Assert.Equal(prior == 0 ? new CountFields(0m,null,0m)
+            : new CountFields(null,0m,0m), writes.Added[id]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => CountWrites.Plan(snapshot,-1));
+    }
+
     [Fact]
     public void ValidateCurrentSnapshotWithoutChoosingAStage()
     {

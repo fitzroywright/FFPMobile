@@ -38,6 +38,14 @@ interface DraftSource {
 internal fun validPhysical(value: String) = value.isEmpty() ||
     (value.length <= 40 && Regex("[0-9]+([.][0-9]+)?").matches(value) && value.toBigDecimalOrNull()?.let { it.scale() <= 4 && it <= java.math.BigDecimal("922337203685477.5807") } == true)
 
+// Keep edits sparse so progress still distinguishes untouched rows from explicit zeros.
+internal fun physicalSnapshot(lines: List<Long>, edits: Map<Long,String>): Map<Long,String> {
+    val result = lines.associateWith { edits[it] ?: "0" }
+    require(result.isNotEmpty() && result.size == lines.size && result.keys.containsAll(edits.keys))
+    require(result.values.all { it.isNotBlank() && validPhysical(it) })
+    return result
+}
+
 @Singleton
 class CountRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -131,9 +139,8 @@ class CountRepository @Inject constructor(
             val h = sheet.header
             require(h in headers(key) && sheet.canSubmit && sheet.requireComplete != null)
             val partition = partitionKey(key,sheet)
-            val counts = db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity }
-            require(counts.isNotEmpty() && counts.values.all { it.isNotBlank() && validPhysical(it) })
-            require(sheet.requireComplete != true || counts.size == sheet.items.size)
+            val counts = physicalSnapshot(sheet.items.map { it.id },
+                db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity })
             val id = submissionKey(key,sheet)
             val existing = sheet.items.filter { it.clientId == null }.mapNotNull { item ->
                 counts[item.id]?.let { CountValue(item.id,it) }

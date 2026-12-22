@@ -4,7 +4,29 @@ using System.Text.Json.Serialization;
 namespace FFPMobile.FfpManagerBridge;
 
 public record CountActor(WarehouseIdentity Employee,string Installation);
-public record CountWindow(string StageId,string Revision,bool RequireComplete,bool CanAdd);
+public record CountWindow(string StageId,string Revision,bool RequireComplete,bool CanAdd,
+    [property: JsonIgnore] long? AcceptedSubmissions = null);
+
+// Null means leave that column untouched. History belongs to the sheet, across all users.
+public sealed record CountFields(decimal? FirstCount, decimal? SecondCount, decimal FinalCount);
+public sealed record CountWrites(long ExpectedPriorSubmissions, Dictionary<long,CountFields> Existing,
+    Dictionary<Guid,CountFields> Added)
+{
+    // Called after receipt lookup and validation. The writer must recheck this history
+    // under the sheet lock before applying either dictionary.
+    public static CountWrites Plan(CountSubmission snapshot, long prior)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegative(prior);
+        CountFields Fields(string text)
+        {
+            if (!CountValidation.Quantity(text)) throw new ArgumentException("Invalid quantity");
+            var value = decimal.Parse(text, CultureInfo.InvariantCulture);
+            return prior == 0 ? new(value,null,value) : new(null,value,value);
+        }
+        return new(prior,snapshot.Values.ToDictionary(x=>x.LineId,x=>Fields(x.Quantity)),
+            snapshot.Additions.ToDictionary(x=>x.ClientId,x=>Fields(x.Quantity)));
+    }
+}
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public record CountValue(long LineId,string Quantity);
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
@@ -23,7 +45,7 @@ public interface ICountProcessing
 {
     Task<CountWindow?> WindowAsync(CountActor actor,BlindSheet sheet,CancellationToken ct);
     Task<CountReceipt?> ReceiptAsync(CountActor actor,long warehouse,long sheet,Guid id,CancellationToken ct);
-    Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission snapshot,CancellationToken ct);
+    Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission snapshot,CountWrites writes,CancellationToken ct);
 }
 
 public static class CountValidation

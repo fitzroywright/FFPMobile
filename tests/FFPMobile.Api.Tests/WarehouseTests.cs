@@ -399,13 +399,15 @@ public sealed class WarehouseTests
         public string Revision = "r1";
         private CountReceipt? receipt;
         public Task<CountWindow?> WindowAsync(CountActor actor,BlindSheet sheet,CancellationToken ct) =>
-            Task.FromResult<CountWindow?>(new("window",Revision,true,false));
+            Task.FromResult<CountWindow?>(new("window",Revision,true,false,Applied));
         public Task<CountReceipt?> ReceiptAsync(CountActor actor,long warehouse,long sheet,Guid id,CancellationToken ct) =>
             Task.FromResult(receipt?.SubmissionId == id ? receipt : null);
-        public Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission snapshot,CancellationToken ct)
+        public Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission snapshot,CountWrites writes,CancellationToken ct)
         {
             Assert.NotEmpty(actor.Installation);
             Assert.NotEmpty(actor.Employee.AccountId);
+            Assert.Equal((long)Applied,writes.ExpectedPriorSubmissions);
+            Assert.Equal(new CountFields(0m,null,0m),writes.Existing[8]);
             Applied++;
             receipt = new(snapshot.SubmissionId,snapshot.WarehouseId,snapshot.SheetId,snapshot.StageId,
                 snapshot.Revision,DateTimeOffset.UtcNow,[]);

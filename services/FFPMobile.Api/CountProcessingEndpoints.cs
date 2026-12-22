@@ -50,7 +50,9 @@ public static partial class WarehouseEndpoints
             if (error!=null) return Error(error switch {
                 "count-conflict" or "duplicate-count-line"=>409,"addition-denied"=>403,_=>422
             },error);
-            return Results.Ok(await service.ProcessOnceAsync(scope.Actor,data,scope.Token));
+            if (window.AcceptedSubmissions is not long accepted || accepted < 0)
+                return Error(409,"count-history-unverified");
+            return Results.Ok(await service.ProcessOnceAsync(scope.Actor,data,CountWrites.Plan(data,accepted),scope.Token));
         }).WithMetadata(new CountDraft()).Accepts<CountSubmission>("application/json").Produces<CountReceipt>();
     }
 }
