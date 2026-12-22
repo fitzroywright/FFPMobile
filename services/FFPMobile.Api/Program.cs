@@ -98,6 +98,13 @@ static IWarehousePermissionSource PermissionSource(IServiceProvider sp, IConfigu
     if (bindings.Values.Any(binding => binding.UserId == Guid.Empty || binding.DirectoryId == Guid.Empty || binding.SubjectId == Guid.Empty) ||
         bindings.Values.Select(binding => binding.UserId).Distinct().Count() != bindings.Count)
         throw new InvalidOperationException("FFP Manager bindings must be complete and unique per XAF user.");
+    // A configured effective-permission service always takes precedence, including on denial.
+    if (resource == "warehouse" && origin is null && section.GetValue<bool>("UseXafAdministrativeRoles"))
+    {
+        var reader = sp.GetRequiredService<IInventoryReader>() as ManagerInventoryReader
+            ?? throw new InvalidOperationException("XAF role evaluation requires FFP Manager.");
+        return new XafWarehouseAccess(bindings,reader.ReadXafAdministratorAsync);
+    }
     return new FfpManagerPermissionSource(sp.GetRequiredService<IHttpClientFactory>().CreateClient("xaf"), origin, bindings,
         ct => sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
             section["ServiceTokenSecret"] ?? "ffpmobile-xaf-service-token", ct), resource, modules);

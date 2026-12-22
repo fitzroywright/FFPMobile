@@ -32,6 +32,22 @@ class DashboardTest {
             .available(setOf("payment-requests", "purchase-requisitions"), routes).map { it.label })
     }
 
+    @Test fun warehouseVisibilityFollowsGrantsAndUnavailableTilesCannotOpen() {
+        val grants = setOf("inventory-reports","stock-counts","delivery-orders")
+        val items = warehouseMenu(grants)
+        assertEquals(listOf("Inventory","Delivery Orders","Stock Count"),items.map { it.label })
+        assertTrue(warehouseMenu(emptySet()).isEmpty())
+        compose.setContent {
+            Dashboard("Warehouse","Location","Food For The Poor",items,"Online",{},{},{}) {
+                if (it.permission == "delivery-orders") null else ({})
+            }
+        }
+        compose.onNodeWithText("Delivery Orders").assertIsNotEnabled()
+        compose.onNodeWithText("Stock Count").assertHasClickAction()
+        compose.onNodeWithText("Inventory").assertHasClickAction()
+        compose.onNodeWithText("Goods Receival").assertDoesNotExist()
+    }
+
     @Test fun syncRequiresConfirmation() {
         val zero = SyncSummary(pending = 0)
         assertEquals("Sync unavailable", zero.label(true))

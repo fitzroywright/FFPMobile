@@ -14,10 +14,11 @@ public static class WarehouseModules
     public const string InventoryReports = "inventory-reports";
     public const string DeliveryOrders = "delivery-orders";
     public const string ReturnToStock = "return-to-stock";
+    public const string StockTransfers = "stock-transfers";
     public const string GoodsReceival = "goods-receival";
 
     public static IReadOnlyList<string> All { get; } = Array.AsReadOnly(
-        new[] { StockCounts, InventoryReports, DeliveryOrders, ReturnToStock, GoodsReceival });
+        new[] { StockCounts, InventoryReports, DeliveryOrders, ReturnToStock, GoodsReceival, StockTransfers });
 }
 
 public static class OtherMobileModules

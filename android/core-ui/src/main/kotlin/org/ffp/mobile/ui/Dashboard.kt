@@ -48,7 +48,10 @@ internal fun menu(app: MobileApplication) = when (app) {
     )
 }
 
-// A grant alone is insufficient. Only registered workflow destinations can be opened.
+// Warehouse shows granted operations even when a workflow has no destination yet.
+internal fun warehouseMenu(grants: Set<String>) =
+    menu(MobileApplication.WAREHOUSE).filter { it.permission in grants }
+
 internal fun List<Operation>.available(grants: Set<String>, routes: Map<String, () -> Unit>) =
     filter { it.permission in grants && it.permission in routes }
 
@@ -118,7 +121,11 @@ internal fun DashboardHome(
         MobileApplication.WAREHOUSE -> if (sample) "Central Warehouse" else "Warehouse"
     }
     var panel by remember { mutableStateOf<Panel?>(null) }
-    val visible = if (preview != null) items else items.available(grants, routes)
+    val visible = when {
+        preview != null -> items
+        profile.application == MobileApplication.WAREHOUSE -> warehouseMenu(grants)
+        else -> items.available(grants, routes)
+    }
     Dashboard(title, subtitle, organization, visible, sync.label(online),
         profile = { panel = Panel.Profile }, settings = { panel = Panel.Settings },
         status = { panel = Panel.Sync },
@@ -202,9 +209,10 @@ internal fun Dashboard(
                                         else Modifier.semantics(mergeDescendants = true) { disabled() })
                                         .padding(6.dp), horizontalAlignment = Alignment.CenterHorizontally,
                                         verticalArrangement = Arrangement.Center) {
-                                        Image(painterResource(item.icon), null, Modifier.size(icon, icon * .84f))
+                                        Image(painterResource(item.icon), null, Modifier.size(icon, icon * .84f),
+                                            alpha = if (action == null) 0.52f else 1f)
                                         Spacer(Modifier.height(4.dp))
-                                        Text(item.label, Modifier.widthIn(max = if (scale > 1.1f) androidx.compose.ui.unit.Dp.Infinity else if (compact) 115.dp else 136.dp), color = ink, fontSize = font.sp, lineHeight = (font + 2).sp,
+                                        Text(item.label, Modifier.widthIn(max = if (scale > 1.1f) androidx.compose.ui.unit.Dp.Infinity else if (compact) 115.dp else 136.dp), color = if (action == null) Color(0xFF58667C) else ink, fontSize = font.sp, lineHeight = (font + 2).sp,
                                             fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
                                     }
                                 }

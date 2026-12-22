@@ -11,6 +11,30 @@ public sealed class BridgeTests
     private static readonly Guid XafUser = Guid.NewGuid();
 
     [Fact]
+    public async Task Xaf_role_requires_bound_identity_and_is_rechecked_for_each_operation()
+    {
+        EffectiveWarehousePermissions? decision = new(XafUser,WarehouseModules.All.ToArray(),[3],[4]);
+        int reads = 0;
+        var source = new XafWarehouseAccess(new Dictionary<string,FfpManagerBinding> {
+            [Employee.AccountId] = new(Employee.DirectoryId,Employee.SubjectId,XafUser)
+        }, (id,ct) => { reads++; Assert.Equal(XafUser,id); return Task.FromResult<EffectiveWarehousePermissions?>(decision); });
+        Assert.Empty(await source.ResolveAsync(Employee with { SubjectId = Guid.NewGuid() },default));
+        Assert.Empty(await source.ResolveAsync(Employee with { DirectoryId = Guid.NewGuid() },default));
+        Assert.Empty(await source.ResolveAsync(Employee with { AccountId = "other" },default));
+        Assert.Equal(0,reads);
+        Assert.Equal(6,(await source.ResolveAsync(Employee,default)).Count);
+        Assert.Equal([3L],await source.InventoryWarehousesAsync(Employee,default));
+        Assert.Equal([4L],await source.CountDraftWarehousesAsync(Employee,default));
+        decision = decision with { UserId = Guid.NewGuid() };
+        Assert.Empty(await source.ResolveAsync(Employee,default));
+        decision = null;
+        Assert.Empty(await source.ResolveAsync(Employee,default));
+        Assert.Empty(await source.InventoryWarehousesAsync(Employee,default));
+        Assert.Empty(await source.CountDraftWarehousesAsync(Employee,default));
+        Assert.Equal(7,reads);
+    }
+
+    [Fact]
     public async Task Bridge_Sends_Verified_Identity_And_Only_Recognizes_Known_Modules()
     {
         using var transport = new Evaluator(XafUser, ["unrecognized", WarehouseModules.GoodsReceival, WarehouseModules.GoodsReceival]);
