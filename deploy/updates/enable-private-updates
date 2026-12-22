@@ -1,0 +1,65 @@
+#!/bin/bash
+# Explicit administrator operation on Kratos. No changes to the default server, Bridge or firewall.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+[[ $EUID == 0 && $# -gt 0 ]] || { echo 'Run as administrator with approved LAN/VPN CIDRs.'; exit 1; }
+site=/etc/nginx/sites-available/ffpmobile-updates
+live=/etc/nginx/sites-enabled/ffpmobile-updates
+for existing in "$live" "$site" /etc/nginx/sites-enabled/mobile-api.ffpja.org{,.bridge}.conf; do
+    if [[ -e $existing || -L $existing ]]; then
+        echo "Review the existing site and include updates.nginx in its TLS block instead: $existing"
+        exit 1
+    fi
+done
+if grep -REq '^[[:space:]]*server_name[[:space:]]+mobile-api\.ffpja\.org[; ]' /etc/nginx/sites-enabled /etc/nginx/conf.d; then
+    echo 'Existing mobile-api host detected. Integrate the locations in that host.'
+    exit 1
+fi
+nginx -t
+openssl x509 -in /etc/ssl/ffpja.org/adminCertificates.fullchain -noout -checkhost mobile-api.ffpja.org | grep -q 'does match'
+acl=$(python3 - "$@" <<'PY'
+import sys,ipaddress
+networks=[ipaddress.ip_network(a) for a in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+for arg in sys.argv[1:]:
+    network=ipaddress.IPv4Network(arg)
+    if not any(network.subnet_of(n) for n in networks): sys.exit('Private IPv4 CIDRs only')
+    print('    allow '+str(network)+';')
+PY
+)
+tmp=$(mktemp)
+trap 'unlink "$tmp"' EXIT
+cat > "$tmp" <<'HOST'
+server {
+    listen 80;
+    listen [::]:80;
+    server_name mobile-api.ffpja.org;
+    return 308 https://mobile-api.ffpja.org$request_uri;
+}
+server {
+    listen 443 ssl;
+    listen [::]:443 ssl;
+    server_name mobile-api.ffpja.org;
+    ssl_certificate /etc/ssl/ffpja.org/adminCertificates.fullchain;
+    ssl_certificate_key /etc/ssl/ffpja.org/adminCertificates.key;
+    if ($ssl_server_name != mobile-api.ffpja.org) { return 421; }
+    server_tokens off;
+    allow 127.0.0.1;
+HOST
+printf '%s\n    deny all;\n' "$acl" >> "$tmp"
+cat updates.nginx >> "$tmp"
+printf '\n    location / { return 503; }\n}\n' >> "$tmp"
+install -m 0644 "$tmp" "$site"
+ln -s "$site" "$live"
+restore() {
+    unlink "$live"
+    unlink "$site"
+    nginx -t && systemctl reload nginx
+}
+if ! nginx -t || ! systemctl reload nginx; then restore; exit 1; fi
+sleep 1
+for pkg in warehouse fieldofficers security; do
+    filename="updates/org.ffp.mobile.$pkg/stable/latest.signed"
+    if ! curl -fsS --max-time 10 --noproxy '*' --resolve mobile-api.ffpja.org:443:127.0.0.1 "https://mobile-api.ffpja.org/$filename" |
+        cmp - "/srv/ffpmobile-updates/$filename"; then restore; exit 1; fi
+done
+echo 'Local TLS and all three manifests verified.'

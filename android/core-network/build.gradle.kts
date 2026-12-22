@@ -18,6 +18,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-updates"))
     api(libs.retrofit)
     implementation(libs.retrofit.gson)
     implementation(libs.okhttp)

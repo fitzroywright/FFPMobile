@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.compose)
@@ -5,6 +7,9 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
+val releases = Properties().apply {
+    rootProject.file("releases.properties").inputStream().use { load(it) }
+}
 android {
     namespace = "org.ffp.mobile.security"
     compileSdk = 37
@@ -13,8 +18,9 @@ android {
         minSdk = 26
         applicationId = "org.ffp.mobile.security"
         targetSdk = 37
-        versionCode = 1
-        versionName = "0.1.0"
+        val id = requireNotNull(applicationId).substringAfterLast('.')
+        versionCode = releases.getProperty("$id.code").toInt()
+        versionName = releases.getProperty("$id.name")
     }
 
     compileOptions {

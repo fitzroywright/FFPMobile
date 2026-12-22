@@ -15,6 +15,11 @@ public static partial class WarehouseEndpoints
     private static bool DemoData(HttpContext http) =>
         http.RequestServices.GetRequiredService<IConfiguration>().GetValue<bool>("FfpManager:DemoData");
 
+    // A compatibility check only. Signed device and user permissions are independently required.
+    public static bool MeetsWriteVersion(long minimum, string version) =>
+        minimum <= 1 || (long.TryParse(version, System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,out var code) && code >= minimum && code <= 2100000000);
+
     private static void MapInventory(WebApplication app)
     {
         var group = app.MapGroup("/api/warehouses").RequireRateLimiting("sessions");
@@ -46,6 +51,10 @@ public static partial class WarehouseEndpoints
                 if (access.Device!.Details.Application != Protocol.Application ||
                     !access.Modules!.Contains(counting ? WarehouseModules.StockCounts : WarehouseModules.InventoryReports))
                     return Denied();
+                if (HttpMethods.IsPost(http.Request.Method) &&
+                    !MeetsWriteVersion(app.Configuration.GetValue<long>("Updates:WarehouseMinimumCode",1),
+                        http.Request.Headers["X-Mobile-Version-Code"].ToString()))
+                    return Error(StatusCodes.Status426UpgradeRequired,"update-required");
                 var employee = access.Session!.Identity.Employee;
                 var ids = counting ? await source.CountDraftWarehousesAsync(employee, ct)
                     : await source.InventoryWarehousesAsync(employee, ct);

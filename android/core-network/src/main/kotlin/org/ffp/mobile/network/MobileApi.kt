@@ -115,8 +115,20 @@ fun privateEndpoint(input: String): String? {
 }
 
 @Singleton
-class MobileApiFactory @Inject constructor() {
+class MobileApiFactory @Inject constructor(
+    @dagger.hilt.android.qualifiers.ApplicationContext context: android.content.Context
+) {
     private val client = OkHttpClient.Builder()
+        .addInterceptor { chain ->
+            val request = chain.request()
+            val path = request.url.encodedPath
+            if (request.method !in setOf("GET","HEAD","OPTIONS") &&
+                !path.contains("/api/auth/") && !path.endsWith("/api/devices/register")) {
+                org.ffp.mobile.updates.UpdatePolicy.checkWrite(context)
+            }
+            chain.proceed(request.newBuilder().header("X-Mobile-Version-Code",
+                org.ffp.mobile.updates.UpdatePolicy.installed(context).toString()).build())
+        }
         .followRedirects(false)
         .followSslRedirects(false)
         .callTimeout(20, TimeUnit.SECONDS)

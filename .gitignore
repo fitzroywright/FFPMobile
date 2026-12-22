@@ -17,3 +17,7 @@ local.settings.json
 **/build/
 android/local.properties
 android/.kotlin/
+
+*.dpapi
+*.p12
+*.pfx

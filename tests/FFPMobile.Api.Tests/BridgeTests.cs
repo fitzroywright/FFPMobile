@@ -31,6 +31,17 @@ public sealed class BridgeTests
         Assert.Equal("003",many.Code);
     }
 
+    [Theory]
+    [InlineData(1,"",true)]
+    [InlineData(2,"",false)]
+    [InlineData(2,"1",false)]
+    [InlineData(2,"2",true)]
+    [InlineData(2,"3",true)]
+    [InlineData(2,"2,5",false)]
+    [InlineData(2,"9999999999",false)]
+    public void MandatoryCompatibilityFloor(long floor,string code,bool allowed) =>
+        Assert.Equal(allowed,FFPMobile.Api.WarehouseEndpoints.MeetsWriteVersion(floor,code));
+
     private static readonly WarehouseIdentity Employee = new("common-id", Guid.NewGuid(), Guid.NewGuid());
     private static readonly Guid XafUser = Guid.NewGuid();
 

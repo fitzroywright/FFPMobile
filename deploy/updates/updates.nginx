@@ -1,0 +1,13 @@
+# Inside the mobile-api.ffpja.org TLS server. Inherits its approved access list.
+location ~ "^/updates/org\.ffp\.mobile\.(warehouse|fieldofficers|security)/stable/(latest\.signed|[1-9][0-9]*-[a-f0-9]{64}\.apk)$" {
+    limit_except GET { deny all; }
+    root /srv/ffpmobile-updates;
+    disable_symlinks on;
+    autoindex off;
+    types { application/vnd.android.package-archive apk; }
+    default_type application/octet-stream;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Cache-Control "no-store" always;
+    try_files $uri =404;
+}
+location /updates/ { return 404; }

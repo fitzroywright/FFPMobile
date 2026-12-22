@@ -65,6 +65,7 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
 
     BackHandler(preview) { back() }
     FfpAppTheme {
+        org.ffp.mobile.updates.UpdatePrompt()
         Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
             Box(Modifier.fillMaxSize().safeDrawingPadding()) {
                 when {
@@ -121,12 +122,15 @@ private fun EndpointDialog(endpoint: String, close: () -> Unit, save: (String, (
         onDismissRequest = close,
         title = { Text("Device Settings") },
         text = {
+            Column {
+            org.ffp.mobile.updates.CheckForUpdates(close)
             FfpTextField(
                 input, { input = it; invalid = false }, "Private HTTPS API URL",
                 error = if (invalid) "Enter an HTTPS URL without credentials, a query or a fragment." else null,
                 hint = "Leave empty to clear the configured address.",
                 keyboard = KeyboardOptions(keyboardType = KeyboardType.Uri),
             )
+            }
         },
         confirmButton = { TextButton({ save(input) { if (it) close() else invalid = true } }) { Text("Save") } },
         dismissButton = { TextButton(close) { Text("Cancel") } },

@@ -21,6 +21,7 @@ android {
 }
 
 dependencies {
+    implementation(project(":core-updates"))
     implementation(project(":core-sync"))
     api(project(":core-auth"))
     api(project(":core-network"))

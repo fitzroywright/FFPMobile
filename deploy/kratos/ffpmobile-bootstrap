@@ -31,6 +31,7 @@ prepare)
 enable-approved-proxy)
     shift
     [[ $# -gt 0 ]] || { echo "Provide approved internal/VPN networks"; exit 2; }
+    test ! -e /etc/nginx/sites-enabled/ffpmobile-updates || { echo "Migrate the existing updates locations into the Bridge TLS host first."; exit 1; }
     test ! -L /etc/nginx/sites-enabled/mobile-api.ffpja.org.conf
     test ! -e "/etc/nginx/sites-available/$site"
     test ! -L "/etc/nginx/sites-enabled/$site"
