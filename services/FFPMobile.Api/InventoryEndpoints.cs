@@ -57,6 +57,8 @@ public static partial class WarehouseEndpoints
                 return await next(ctx);
             }
             catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested) { throw; }
+            catch (CountDenied) { return Denied(); }
+            catch (CountConflict) { return Error(409,"count-conflict"); }
             catch (Exception ex)
             {
                 log.LogWarning("Inventory failure {Trace} {Phase} {Category}", trace,phase,ex.GetType().Name);
@@ -98,7 +100,9 @@ public static partial class WarehouseEndpoints
                 Catalogue = canAdd ? result.Catalogue : null, Units = canAdd ? result.Units : null,
                 Conditions = canAdd ? result.Conditions : null,
                 CanAdd = canAdd && (window?.CanAdd ?? true), CanSubmit = window?.AcceptedSubmissions is >= 0, RequireComplete = true,
-                StageId = window?.Revision, Revision = window?.Revision ?? result.Revision });
+                // Keep pre-history drafts on their original partition until the first receipt.
+                StageId = window?.AcceptedSubmissions is > 0 ? window.Revision : null,
+                Revision = window?.Revision ?? result.Revision });
         }).WithMetadata(new CountDraft()).Produces<BlindSheet>();
         group.MapGet("", async (HttpContext http) =>
         {

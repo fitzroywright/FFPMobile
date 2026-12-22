@@ -2,7 +2,7 @@
 
 ## Scope
 
-The deployed capability requires an authorized reader. Counting, scanning and permitted additions save encrypted local drafts. Submission requires an approved FFP Manager processing provider. None is registered by default. No production counts can be submitted in this build.
+The deployed capability requires an authorized reader. Counting, scanning and permitted additions save encrypted local drafts. Submission requires an approved FFP Manager processing provider. SQL processing is opt-in and has been exercised only against FFP test.
 
 ## Configuration
 
@@ -18,7 +18,7 @@ The preferred source is the configured HTTPS FFP Manager effective permission se
 
 The direct provider uses the inventory connection and needs SELECT access to the XAF user, membership and role tables. It verifies the active FFP PermissionUser and nondeleted administrative role on every request. It allows report warehouses for inventory and active warehouses for count drafts. It cannot interpret restricted roles, object criteria or member rules and denies access without a current administrative assignment. Configure the effective permission service for those users. DemoData only labels the data and partitions cached results. It does not control access.
 
-The Warehouse dashboard displays XAF-granted operations. A granted operation without a registered workflow is disabled. Neither the administrative role nor a visible tile enables submission or posting.
+The Warehouse dashboard displays XAF-granted operations. A granted operation without a registered workflow is disabled. The dashboard itself grants no permissions. Posting is never exposed.
 
 ## Read contracts
 
@@ -39,19 +39,28 @@ Count accepts 0 through 922337203685477.5807 with at most four decimal places. U
 
 The signed version 1 JSON submission resource is /api/warehouses/{warehouse}/stock-counts/{sheet}/submissions. POST supplies submissionId, warehouseId, sheetId, stageId, revision, demoData, timestamp, existing line quantities and additions with client IDs. GET /{id} relative to that resource returns a processing receipt. Employee and installation come from authenticated context. Defaults for StockCount:MaxLines and StockCount:MaxBytes are 20000 and 4194304. Limits apply to submission only.
 
-Submit for Processing uses the downloaded revision. Confirmation queues the complete snapshot in the encrypted outbox even when the processing provider is temporarily unavailable. In that case the user is warned that queueing locks the draft. The server independently checks the current revision, write permissions, complete line set and verified submission history. Online synchronization checks for a matching receipt before retrying. After restart, renew the online session for the same account. A conflict or rejection retains the draft. A pending transaction is never proof of acceptance. Missing ICountProcessing returns 503. Tests inject a fixture only.
+Submit for Processing uses the downloaded revision. Confirmation queues the complete snapshot in the encrypted outbox even when the processing provider is temporarily unavailable. In that case the user is warned that queueing locks the draft. The server independently checks the current revision, write permissions, complete line set and verified submission history. Online synchronization checks for a matching receipt before retrying. After restart, renew the online session for the same account. A conflict or rejection retains the draft. A pending transaction is never proof of acceptance. Missing ICountProcessing returns 503. The API tests use a fixture. The SQL smoke test runs separately.
 
-## FFP Manager decision required before writes
+## Submission history
 
-FFP.Module/DataOperations/StockCount.cs initializes all three quantities from OnHand in DEBUG preparation. The legacy InventoryData import uses file order and matches only name and unit. Neither establishes an active stage. Only FFP Manager posts count sheets and adjusts balances. The Bridge must never call PostCountSheet or write to inventory tables. Limit business writes to count sheet items. Keep headers read-only and use a restricted operation with no inventory write privileges. Audit and receipt metadata must remain separate from inventory.
+Only FFP Manager posts sheets and adjusts inventory. The API never calls PostCountSheet. The processor writes count sheet items and acceptance history in one SQL transaction. It never updates headers. Each accepted submission, including a recount with identical quantities, gets its own submission number per sheet. Select a sheet again online after acceptance to download the new revision and start a zero-default draft. Existing edits are isolated by revision. Do not erase a pending draft.
 
-Prepared lines lack a dependable Code in the sampled FFP data. The reader maps Inventory.Code using the preparation grouping of warehouse, name, description, unit ID, condition ID and expiry. Preserve multiple codes for a group. ProductNo and serial numbers are not barcode substitutes. CountSheetItems does not identify a container or serial. No evidence supports assigning a unique inventory row to an ambiguous group.
+CountSheetSubmissions stores one immutable receipt per accepted snapshot with a unique ID, sheet, warehouse, sequence, employee, installation, revision, client timestamp, server UTC timestamp, data classification and payload hash. CountSheetSubmissionItems stores every submitted line, its quantity and identity at acceptance, including the mapping from new client IDs. Later edits to names or quantities do not alter earlier history. Use deploy/sql/count-history-report.sql with a bigint @SheetID in an authorized reporting session. Never expose previous counts to a blind-count client.
 
-Proposed test-only extension, pending business approval
+The Bridge checks signed installation, session, warehouse and XAF grants. It serializes processing per sheet, repeats validation under a serializable transaction and locks the unposted sheet. A retry with the original ID, actor, device and payload returns the original receipt, including added IDs. A changed body, stale revision or mismatched device conflicts. Failed operations roll back. No row represents a pending request. Pending data lives in the encrypted Android outbox.
 
-1. Use verified accepted submission history per sheet across all users. The first acceptance writes FirstCount and FinalCount. Every subsequent distinct acceptance writes SecondCount and FinalCount, preserving FirstCount. Resolve retries by receipt before planning writes. Unknown legacy history blocks submission. Mobile supplies all lines with zero defaults.
-2. Implement ICountProcessing using a secured Manager operation. Within one transaction lock and recheck the unposted sheet, permissions, active window, line identities, references and revision. Reject stale or conflicting snapshots. Recheck ExpectedPriorSubmissions and apply only non-null planned fields, including explicit zeros. Advance the sheet revision atomically.
-3. Persist audit, submission ID, actor, device, payload fingerprint, stage, revision, timestamp and new line ID mappings atomically. Return the original receipt for an identical retry and reject changed content under a reused ID. Keep the inventory SQL reader read-only.
-4. Before rollout test concurrent requests, rollback, response loss, replay, stage changes and prior quantity preservation against a designated isolated sheet. Reconcile Android receipts with Manager and verify unchanged balances. Test physical camera and keyboard scanners separately.
+## FFP test configuration
 
-No Manager schema changes or stock writes were performed for this increment.
+1. Apply deploy/sql/001-count-history-FFP.sql once with sqlcmd -b against the FFP test database. This script is intentionally restricted to FFP. Do not rerun on an initialized database. Test with deploy/sql/test-count-history.sql using sqlcmd -b. Its temporary sheet is rolled back on completion. Identity numbers can advance.
+2. Configure StockCount:EnableProcessing=true. Use a separate SQL principal that belongs to MobileCountProcessor. It has reference and history reads and EXECUTE on dbo.AcceptMobileCount. It cannot directly modify dbo tables. Never grant db_owner or inventory writes. Supply the connection via Common.Secrets using StockCount:ConnectionSecret (default ffpmobile-count-processor). Retain the existing read-only inventory connection.
+3. For isolated loopback Development with no trusted proxy, Development:UseFfpCountTestUser=true can use the configured FFP connection to impersonate MobileCountTest, a dedicated database user without a login. The Windows development identity requires impersonation rights. This test path uses a non-pooled connection and development certificate trust. Never use that option on a deployed host.
+4. The effective XAF evaluator must grant stock-counts, fullCountDraftWarehouseIds and countSubmissionWarehouseIds. Adding lines also requires countAdditionWarehouseIds. Existing direct administrative role verification maps all three to active warehouses. Missing write grants deny processing. Keep production disabled pending migration review.
+5. Use only a designated test sheet. Confirm that the first mobile acceptance may initialize FirstCount on that sheet. Do not switch an existing operational sheet to mobile mid-cycle. This increment does not infer legacy submissions from quantities, backfill lost counts or reconstruct earlier manual edits.
+
+## Retiring FirstCount and SecondCount
+
+1. Keep both columns during transition. For mobile submissions the history tables are authoritative. Submission 1 populates FirstCount and FinalCount. Later submissions replace SecondCount and FinalCount. The existing XAF posting operation consumes FinalCount. It remains unchanged.
+2. Before cutover inventory all SQL objects, reports, integrations, XAF model references and archived data. Review FFP.Module BusinessObjects/Data/Inventory/CountSheetItem.cs, DataOperations/StockCount.cs (debug initialization and consolidation), InventoryCount.Designer.cs and InventoryCountValuation.Designer.cs. Review ManagerServices StockStatusModel.cs and InventoryData.cs for import and compatibility requirements. Move non-mobile count entry and imports to the same history semantics before relying exclusively on history.
+3. Convert consumers to submission 1 and the latest submission numbered at least 2, by sheet and item. Preserve null for missing observations. Never manufacture history for older counts. Archive legacy-only values with provenance, and reconcile totals, additions and recounts in a restored test copy.
+4. Once verified, change the compatibility projection in dbo.AcceptMobileCount to update FinalCount and the concurrency version only. Remove the two legacy fields from CountFields, update mapping tests and retire XAF bindings. Monitor a complete count cycle and verify posting in an isolated environment.
+5. Drop the old columns only in a separately approved, backed-up migration after every consumer has switched. Retain the ability to restore the projection from history and the archived legacy snapshot. This change drops no fields.

@@ -30,6 +30,13 @@ public sealed class XafWarehouseAccess(
             ? decision.FullInventoryWarehouseIds ?? [] : [];
     }
 
+    public async Task<IReadOnlyList<long>> CountSubmissionWarehousesAsync(WarehouseIdentity employee,CancellationToken ct)
+    {
+        var decision = await Decision(employee,ct);
+        return decision?.Modules?.Contains(WarehouseModules.StockCounts) == true
+            ? decision.CountSubmissionWarehouseIds ?? [] : [];
+    }
+
     public async Task<IReadOnlyList<long>> CountAdditionWarehousesAsync(WarehouseIdentity employee,CancellationToken ct)
     {
         var decision = await Decision(employee,ct);
@@ -84,6 +91,6 @@ public sealed partial class ManagerInventoryReader
             if (rows[2] is true) counts.Add(id);
         }
         if (reports.Count == 0 && counts.Count == 0) return null;
-        return new(user,WarehouseModules.All.ToArray(),reports.ToArray(),counts.ToArray(),counts.ToArray());
+        return new(user,WarehouseModules.All.ToArray(),reports.ToArray(),counts.ToArray(),counts.ToArray(),counts.ToArray());
     }
 }

@@ -68,10 +68,24 @@ builder.Services.AddSingleton<IInventoryReader>(sp => new ManagerInventoryReader
 }, trustDevelopmentCertificate: builder.Environment.IsDevelopment() &&
     !configuration.GetValue<bool>("Ingress:TrustLoopbackProxy") &&
     configuration.GetValue<bool>("Development:TrustInventorySqlCertificate")));
+if (configuration.GetValue<bool>("StockCount:EnableProcessing"))
+{
+    var localTest = builder.Environment.IsDevelopment() &&
+        !configuration.GetValue<bool>("Ingress:TrustLoopbackProxy") &&
+        configuration.GetValue<bool>("Development:UseFfpCountTestUser");
+    builder.Services.AddSingleton<ICountProcessing>(sp => new SqlCountProcessing(async ct =>
+    {
+        if (localTest) return configuration.GetConnectionString("FfpManager")
+            ?? throw new InvalidOperationException("Missing FFP test connection");
+        return await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
+            configuration["StockCount:ConnectionSecret"] ?? "ffpmobile-count-processor",ct);
+    },sp.GetRequiredService<IWarehousePermissionSource>(),localTest));
+}
 var erp = configuration.GetSection("FfpManager");
 var field = erp.GetSection($"Applications:{Protocol.FieldOfficers}");
 var security = erp.GetSection($"Applications:{Protocol.SecurityPost}");
-if (new[] { erp, field, security }.Any(section => !string.IsNullOrWhiteSpace(section["PermissionServiceOrigin"])))
+if ((configuration.GetValue<bool>("StockCount:EnableProcessing") &&
+     !(builder.Environment.IsDevelopment() && configuration.GetValue<bool>("Development:UseFfpCountTestUser"))) || new[] { erp, field, security }.Any(section => !string.IsNullOrWhiteSpace(section["PermissionServiceOrigin"])))
 {
     if (!builder.Environment.IsDevelopment() &&
         configuration.GetValue("CommonSecrets:Mode", SecretsEnvironmentMode.Production) != SecretsEnvironmentMode.Production)

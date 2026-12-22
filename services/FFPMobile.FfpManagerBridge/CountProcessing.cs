@@ -36,7 +36,12 @@ public record NewCountValue(Guid ClientId,long ReferenceId,string? Code,string N
 public record CountSubmission(int Version,Guid SubmissionId,long WarehouseId,long SheetId,string StageId,
     string Revision,bool DemoData,DateTimeOffset CreatedAt,CountValue[] Values,NewCountValue[] Additions);
 public record CountReceipt(Guid SubmissionId,long WarehouseId,long SheetId,string StageId,string Revision,
-    DateTimeOffset ProcessedAt,Dictionary<Guid,long> AddedIds);
+    DateTimeOffset ProcessedAt,Dictionary<Guid,long> AddedIds)
+{
+    [JsonIgnore] public byte[]? Fingerprint { get; init; }
+    public bool Matches(CountSubmission data) => Fingerprint!=null &&
+        Fingerprint.SequenceEqual(SqlCountProcessing.Hash(data));
+}
 
 // Implemented only by the authorized FFP Manager transaction boundary. The manager must
 // recheck access and revision inside the transaction, and persist audit, rows and receipt
@@ -75,7 +80,8 @@ public static class CountValidation
         var references = (current.Catalogue ?? []).ToDictionary(x=>x.Id);
         foreach (var addition in data.Additions)
         {
-            if (addition is null || addition.ClientId==Guid.Empty || !clientIds.Add(addition.ClientId) ||
+            if (addition is null || addition.Name is {Length:>400} || addition.Description is {Length:>500} ||
+                addition.Code is {Length:>100} || addition.ClientId==Guid.Empty || !clientIds.Add(addition.ClientId) ||
                 !Quantity(addition.Quantity) || !references.TryGetValue(addition.ReferenceId,out var product) ||
                 product.Code!=addition.Code || string.IsNullOrWhiteSpace(addition.Name) ||
                 product.Name!=addition.Name || product.Description!=addition.Description ||

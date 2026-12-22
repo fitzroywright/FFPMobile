@@ -5,7 +5,7 @@ namespace FFPMobile.FfpManagerBridge;
 
 public sealed record WarehouseIdentity(string AccountId, Guid DirectoryId, Guid SubjectId);
 public sealed record EffectiveWarehousePermissions(Guid UserId, string[]? Modules, long[]? FullInventoryWarehouseIds = null,
-    long[]? FullCountDraftWarehouseIds = null,long[]? CountAdditionWarehouseIds = null);
+    long[]? FullCountDraftWarehouseIds = null,long[]? CountAdditionWarehouseIds = null,long[]? CountSubmissionWarehouseIds = null);
 public sealed record FfpManagerBinding(Guid DirectoryId, Guid SubjectId, Guid UserId);
 
 public static class WarehouseModules
@@ -35,6 +35,8 @@ public interface IWarehousePermissionSource
     Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity identity, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<long>>([]);
+    Task<IReadOnlyList<long>> CountSubmissionWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
+        Task.FromResult<IReadOnlyList<long>>([]);
     Task<IReadOnlyList<long>> CountAdditionWarehousesAsync(WarehouseIdentity identity, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<long>>([]);
     Task<IReadOnlyList<long>> CountDraftWarehousesAsync(WarehouseIdentity identity, CancellationToken ct) =>
@@ -54,6 +56,14 @@ public sealed class FfpManagerPermissionSource(
         var decision = await DecisionAsync(identity, cancellationToken);
         return (supportedModules ?? WarehouseModules.All)
             .Where(module => decision?.Modules?.Contains(module, StringComparer.Ordinal) == true).ToArray();
+    }
+
+    public async Task<IReadOnlyList<long>> CountSubmissionWarehousesAsync(WarehouseIdentity identity,CancellationToken ct)
+    {
+        if (resource != "warehouse") return [];
+        var decision = await DecisionAsync(identity,ct);
+        return decision?.Modules?.Contains(WarehouseModules.StockCounts) == true
+            ? decision.CountSubmissionWarehouseIds ?? [] : [];
     }
 
     public async Task<IReadOnlyList<long>> CountAdditionWarehousesAsync(WarehouseIdentity identity, CancellationToken ct)

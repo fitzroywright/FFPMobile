@@ -59,8 +59,16 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
     {
         await using var db = await OpenAsync(ct);
         await using var tx = await db.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var result = await ReadLockedAsync(db,(SqlTransaction)tx,warehouse,sheet,ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    internal static async Task<BlindSheet?> ReadLockedAsync(SqlConnection db,SqlTransaction tx,
+        long warehouse,long sheet,CancellationToken ct)
+    {
         using var cmd = db.CreateCommand();
-        cmd.Transaction = (SqlTransaction)tx;
+        cmd.Transaction = tx;
         cmd.CommandText = Headers + " AND s.WarehouseID=@warehouse AND s.ID=@sheet";
         cmd.Parameters.Add("@warehouse",SqlDbType.BigInt).Value = warehouse;
         cmd.Parameters.Add("@sheet",SqlDbType.BigInt).Value = sheet;
@@ -120,7 +128,6 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
         }
         var units = await References("SELECT ID,Name FROM UnitsOfMeasure WHERE Name IS NOT NULL ORDER BY Name,ID");
         var conditions = await References("SELECT ID,Name FROM ConditionTypes WHERE Name IS NOT NULL ORDER BY Name,ID");
-        await tx.CommitAsync(ct);
         var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { header, items, versions })));
         return new(header,MapCodes(items,catalogue),catalogue,units,conditions,revision);

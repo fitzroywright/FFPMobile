@@ -37,7 +37,7 @@ public static partial class WarehouseEndpoints
             if (data==null || data.SheetId!=sheet || data.WarehouseId!=warehouse || data.Version!=1 ||
                 data.SubmissionId==Guid.Empty || data.DemoData!=DemoData(http)) return Error(400,"invalid-count-payload");
             var prior = await service.ReceiptAsync(scope.Actor,warehouse,sheet,data.SubmissionId,scope.Token);
-            if (prior!=null) return Results.Ok(prior);
+            if (prior!=null) return prior.Matches(data) ? Results.Ok(prior) : Error(409,"submission-id-reused");
             var current = await reader.OpenSheetAsync(warehouse,sheet,scope.Token);
             if (current==null) return Error(409,"sheet-unavailable");
             current=current with { Header=current.Header with { DemoData=DemoData(http) } };

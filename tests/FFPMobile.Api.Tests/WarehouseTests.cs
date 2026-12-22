@@ -410,7 +410,7 @@ public sealed class WarehouseTests
             Assert.Equal(new CountFields(0m,null,0m),writes.Existing[8]);
             Applied++;
             receipt = new(snapshot.SubmissionId,snapshot.WarehouseId,snapshot.SheetId,snapshot.StageId,
-                snapshot.Revision,DateTimeOffset.UtcNow,[]);
+                snapshot.Revision,DateTimeOffset.UtcNow,[]) { Fingerprint=SqlCountProcessing.Hash(snapshot) };
             return Task.FromResult(receipt);
         }
     }
@@ -435,6 +435,7 @@ public sealed class WarehouseTests
         }
         Assert.Equal(HttpStatusCode.UnprocessableEntity,(await Send(payload with { Values=[new(8,"-1")] })).StatusCode);
         Assert.Equal(HttpStatusCode.OK,(await Send(payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await Send(payload with { Values=[new(8,"9")] })).StatusCode);
         operation.Revision="r2";
         Assert.Equal(HttpStatusCode.OK,(await Send(payload)).StatusCode);
         Assert.Equal(HttpStatusCode.Conflict,(await Send(payload with { SubmissionId=Guid.NewGuid() })).StatusCode);
