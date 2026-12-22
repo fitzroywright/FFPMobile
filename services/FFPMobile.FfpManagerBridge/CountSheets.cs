@@ -114,6 +114,16 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
         }
         // Same scope and identity as StockCount.GetInventorySnapshotView. Code is
         // never inferred from ProductNo. One snapshot line can have several codes.
+        var (catalogue,units,conditions)=await ReferencesAsync(cmd,ct);
+        var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { header, items, versions })));
+        return new(header,MapCodes(items,catalogue),catalogue,units,conditions,revision);
+    }
+
+    internal static async Task<(List<BlindLine>,List<CountReference>,List<CountReference>)> ReferencesAsync(
+        SqlCommand cmd,CancellationToken ct)
+    {
+        static long? Key(SqlDataReader r,int n) => r.IsDBNull(n) ? null : Convert.ToInt64(r[n]);
         cmd.CommandText = """
             SELECT i.ID,i.Code,i.Name,i.Description,u.Name,c.Name,CONVERT(char(10),i.ExpiryDate,23),
                    i.UnitOfMeasureID,i.ConditionTypeID,i.Location,i.[Bin]
@@ -142,9 +152,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
         }
         var units = await References("SELECT ID,Name FROM UnitsOfMeasure WHERE Name IS NOT NULL ORDER BY Name,ID");
         var conditions = await References("SELECT ID,Name FROM ConditionTypes WHERE Name IS NOT NULL ORDER BY Name,ID");
-        var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
-            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { header, items, versions })));
-        return new(header,MapCodes(items,catalogue),catalogue,units,conditions,revision);
+        return (catalogue,units,conditions);
     }
 
     public static BlindLine[] MapCodes(IEnumerable<BlindLine> lines,IEnumerable<BlindLine> inventory)

@@ -16,6 +16,11 @@ CREATE TABLE dbo.TeamCountReceipts (
  Revision varchar(64) NOT NULL, PayloadHash binary(32) NOT NULL,
  Captured datetimeoffset NOT NULL, ReceivedUtc datetime2 NOT NULL, TeamRoster nvarchar(max) NULL
 );
+CREATE TABLE dbo.TeamCountAddedItems (
+ SubmissionID uniqueidentifier NOT NULL REFERENCES dbo.TeamCountReceipts(SubmissionID),
+ ClientID uniqueidentifier NOT NULL, ItemID bigint NOT NULL REFERENCES dbo.CountSheetItems(ID),
+ ReferenceID bigint NOT NULL REFERENCES dbo.Inventory(ID), PRIMARY KEY(SubmissionID,ClientID)
+);
 ALTER TABLE dbo.TeamCountEntries ADD CONSTRAINT FK_TeamReceipt
  FOREIGN KEY (SubmissionID) REFERENCES dbo.TeamCountReceipts(SubmissionID);
 GO
@@ -122,11 +127,66 @@ SET XACT_ABORT ON;
  FROM dbo.MobileTeamLines l JOIN @values v ON v.ItemID=l.ItemID
  WHERE l.WorkID=@work AND l.LeaderAccount=@user AND l.CanEnter=1;
  IF @@ROWCOUNT<>@expected THROW 51001,'Stale count',1;
+ -- A new contribution can reuse a prepared item from another area. Never infer a source container.
+ DECLARE @assignment int,@sheet bigint;
+ SELECT @assignment=AssignmentID,@sheet=SheetID FROM dbo.MobileTeamWork
+ WHERE WorkID=@work AND LeaderAccount=@user AND WarehouseID=@warehouse;
+ DECLARE @added TABLE(ClientID uniqueidentifier PRIMARY KEY,RefID bigint NOT NULL,
+    UnitID bigint NOT NULL,ConditionID bigint NOT NULL,Expiry date,Qty decimal(38,18) NOT NULL);
+ INSERT @added SELECT n.value('@client','uniqueidentifier'),n.value('@ref','bigint'),
+    n.value('@unit','bigint'),n.value('@condition','bigint'),n.value('@expiry','date'),
+    n.value('@qty','decimal(38,18)') FROM @lines.nodes('/lines/add') t(n);
+ IF EXISTS (SELECT 1 FROM @added)
+ BEGIN
+    IF EXISTS (SELECT 1 FROM @added a
+        LEFT JOIN dbo.UnitsOfMeasure u ON u.ID=a.UnitID
+        LEFT JOIN dbo.ConditionTypes c ON c.ID=a.ConditionID
+        LEFT JOIN dbo.Inventory v ON v.ID=a.RefID AND v.WarehouseID=@warehouse
+          AND v.IsActive=1 AND v.GCRecord IS NULL
+        JOIN dbo.CountSheets s ON s.ID=@sheet
+        WHERE u.Name IS NULL OR c.Name IS NULL OR v.ID IS NULL OR NULLIF(LTRIM(RTRIM(v.Name)),'') IS NULL
+          OR (s.CycleCodeID IS NOT NULL AND (v.CycleCodeID IS NULL OR s.CycleCodeID<>v.CycleCodeID))
+          OR a.Qty<0 OR a.Qty>922337203685477.5807 OR a.Qty<>ROUND(a.Qty,4))
+        THROW 51001,'Invalid team addition',1;
+
+    SELECT a.*,v.Name,ISNULL(v.Description,N'Description Missing') AS Descr,v.Code
+    INTO #newLines FROM @added a JOIN dbo.Inventory v ON v.ID=a.RefID;
+    IF EXISTS(SELECT 1 FROM #newLines GROUP BY Name,Descr,UnitID,ConditionID,Expiry HAVING COUNT(*)>1)
+        THROW 51001,'Duplicate team item',1;
+    DECLARE @map TABLE(ClientID uniqueidentifier PRIMARY KEY,ItemID bigint UNIQUE);
+    INSERT @map
+    SELECT n.ClientID,i.ID FROM #newLines n JOIN dbo.CountSheetItems i WITH(UPDLOCK,HOLDLOCK)
+        ON i.CountSheetID=@sheet AND i.GCRecord IS NULL AND i.Name=n.Name AND ISNULL(i.Description,'')=n.Descr
+        AND i.UnitOfMeasureID=n.UnitID AND i.ConditionTypeID=n.ConditionID
+        AND (CONVERT(date,i.ExpiryDate)=n.Expiry OR (i.ExpiryDate IS NULL AND n.Expiry IS NULL));
+    IF EXISTS (SELECT 1 FROM @map m JOIN dbo.AssignmentCounts r ON r.Item=m.ItemID
+        WHERE r.Assignment=@assignment AND r.GCRecord IS NULL) THROW 51001,'Duplicate assignment line',1;
+
+    MERGE dbo.CountSheetItems AS dest
+    USING (SELECT n.*,s.OperatingCountry FROM #newLines n JOIN dbo.CountSheets s ON s.ID=@sheet
+        WHERE NOT EXISTS(SELECT 1 FROM @map m WHERE m.ClientID=n.ClientID)) src
+    ON 1=0 WHEN NOT MATCHED THEN INSERT
+       (CountSheetID,Code,Name,Description,UnitOfMeasureID,ConditionTypeID,ExpiryDate,
+        OperatingCountry,DateCreated,OptimisticLockField)
+       VALUES(@sheet,src.Code,src.Name,src.Descr,src.UnitID,src.ConditionID,src.Expiry,
+        src.OperatingCountry,@now,0)
+    OUTPUT src.ClientID,inserted.ID INTO @map;
+    INSERT dbo.AssignmentCounts(Assignment,Item,OptimisticLockField)
+        SELECT @assignment,ItemID,0 FROM @map;
+    INSERT dbo.TeamCountEntries(Result,SubmissionID,LeaderAccount,Device,ReceivedUtc,SideA,Round,Quantity,OptimisticLockField)
+        SELECT l.ResultID,@id,@user,@device,@now,l.SideA,1,n.Qty,0
+        FROM @map m JOIN #newLines n ON n.ClientID=m.ClientID
+        JOIN dbo.MobileTeamLines l ON l.WorkID=@work AND l.ItemID=m.ItemID AND l.LeaderAccount=@user AND l.CanEnter=1;
+    IF @@ROWCOUNT<>(SELECT COUNT(*) FROM @added) THROW 51001,'Incomplete addition',1;
+    INSERT dbo.TeamCountAddedItems(SubmissionID,ClientID,ItemID,ReferenceID)
+        SELECT @id,m.ClientID,m.ItemID,n.RefID FROM @map m JOIN #newLines n ON n.ClientID=m.ClientID;
+ END;
 END;
 GO
 GRANT SELECT ON dbo.MobileTeamWork TO MobileCountProcessor;
 GRANT SELECT ON dbo.MobileTeamCodes TO MobileCountProcessor;
 GRANT SELECT ON dbo.MobileTeamLines TO MobileCountProcessor;
+GRANT SELECT ON dbo.TeamCountAddedItems TO MobileCountProcessor;
 GRANT SELECT ON dbo.TeamCountReceipts TO MobileCountProcessor;
 GRANT EXECUTE ON dbo.AcceptTeamCount TO MobileCountProcessor;
 COMMIT;

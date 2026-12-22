@@ -5,6 +5,7 @@ using System.Text.Json;
 using System.Xml.Linq;
 using Microsoft.Data.SqlClient;
 
+[assembly:System.Runtime.CompilerServices.InternalsVisibleTo("FFPMobile.Api.Tests")]
 namespace FFPMobile.FfpManagerBridge;
 
 public sealed record TeamScope(long SheetId, int AssignmentId, string EventName, string PairName,
@@ -68,13 +69,14 @@ public sealed partial class SqlCountProcessing
         var submit=await Allowed(actor,warehouse,ct);
         await using var db=await OpenAsync(ct);
         await using var tx=(SqlTransaction)await db.BeginTransactionAsync(IsolationLevel.Serializable,ct);
-        var sheet=await ReadTeam(db,tx,user,warehouse,work,ct);
+        var add=submit && (await permissions.CountAdditionWarehousesAsync(actor.Employee,ct)).Contains(warehouse);
+        var sheet=await ReadTeam(db,tx,user,warehouse,work,add,ct);
         await tx.CommitAsync(ct);
         return sheet with { CanSubmit=submit && sheet.CanSubmit };
     }
 
-    private static async Task<BlindSheet> ReadTeam(SqlConnection db,SqlTransaction tx,Guid user,
-        long warehouse,long work,CancellationToken ct)
+    internal static async Task<BlindSheet> ReadTeam(SqlConnection db,SqlTransaction tx,Guid user,
+        long warehouse,long work,bool add,CancellationToken ct)
     {
         var header=(await TeamHeaders(db,tx,user,[warehouse],work,ct)).SingleOrDefault() ?? throw new CountDenied();
         using var cmd=db.CreateCommand();
@@ -117,7 +119,17 @@ public sealed partial class SqlCountProcessing
                 lines[i]=lines[i] with {Code=set.Count==1?set.Min:null,Codes=set.ToArray()};
         var revision=Convert.ToHexString(SHA256.HashData(JsonSerializer.SerializeToUtf8Bytes(
             new { user, header, lines, versions, closed, prior })));
-        return new(header,lines,Revision:revision,StageId:revision,CanSubmit:closed.Count<lines.Count,
+        await r.CloseAsync();
+        List<BlindLine>? catalog=null;
+        List<CountReference>? units=null,conditions=null;
+        if(add && closed.Count<lines.Count)
+        {
+            cmd.Parameters.Clear();
+            cmd.Parameters.AddWithValue("@sheet",header.Team!.SheetId);
+            cmd.Parameters.AddWithValue("@warehouse",warehouse);
+            (catalog,units,conditions)=await ManagerInventoryReader.ReferencesAsync(cmd,ct);
+        }
+        return new(header,lines,catalog,units,conditions,CanAdd:catalog!=null,Revision:revision,StageId:revision,CanSubmit:closed.Count<lines.Count,
             RequireComplete:true,Previous:prior,ReadOnlyLines:closed);
     }
 
@@ -128,23 +140,37 @@ public sealed partial class SqlCountProcessing
         cmd.Transaction=tx;
         cmd.CommandText="""
             SELECT Revision,ReceivedUtc,PayloadHash,WorkID,WarehouseID,LeaderAccount,AccountID,Device
-            FROM dbo.TeamCountReceipts WHERE SubmissionID=@id
+            FROM dbo.TeamCountReceipts WHERE SubmissionID=@id;
+            SELECT ClientID,ItemID FROM dbo.TeamCountAddedItems WHERE SubmissionID=@id;
             """;
         cmd.Parameters.AddWithValue("@id",id);
         await using var r=await cmd.ExecuteReaderAsync(ct);
         if(!await r.ReadAsync(ct)) return null;
         if(r.GetInt64(3)!=work || r.GetInt64(4)!=warehouse || r.GetGuid(5)!=user ||
             r.GetString(6)!=actor.Employee.AccountId || r.GetString(7)!=actor.Installation) throw new CountDenied();
-        return new(id,warehouse,work,r.GetString(0),r.GetString(0),
+        var receipt=new CountReceipt(id,warehouse,work,r.GetString(0),r.GetString(0),
             DateTime.SpecifyKind(r.GetDateTime(1),DateTimeKind.Utc),new()) { Fingerprint=(byte[])r[2] };
+        if(!await r.NextResultAsync(ct)) throw new CountConflict();
+        while(await r.ReadAsync(ct)) receipt.AddedIds.Add(r.GetGuid(0),r.GetInt64(1));
+        return receipt;
     }
 
     public async Task<CountReceipt> SubmitTeam(CountActor actor, CountSubmission data,int limit,CancellationToken ct)
     {
         var user=await Leader(actor,ct);
         if(!await Allowed(actor,data.WarehouseId,ct)) throw new CountDenied();
+        if(data.Additions is {Length:>0} && !(await permissions.CountAdditionWarehousesAsync(actor.Employee,ct)).Contains(data.WarehouseId))
+            throw new CountDenied();
         await using var db=await OpenAsync(ct);
         await using var tx=(SqlTransaction)await db.BeginTransactionAsync(IsolationLevel.Serializable,ct);
+        var result=await WriteTeam(db,tx,user,actor,data,limit,ct);
+        await tx.CommitAsync(ct);
+        return result;
+    }
+
+    internal static async Task<CountReceipt> WriteTeam(SqlConnection db,SqlTransaction tx,Guid user,
+        CountActor actor,CountSubmission data,int limit,CancellationToken ct)
+    {
         using var cmd=db.CreateCommand();
         cmd.Transaction=tx;
         cmd.CommandText="DECLARE @rc int; EXEC @rc=sys.sp_getapplock @Resource=@key,@LockMode='Exclusive',@LockOwner='Transaction',@LockTimeout=5000; SELECT @rc";
@@ -152,7 +178,8 @@ public sealed partial class SqlCountProcessing
         if((int)(await cmd.ExecuteScalarAsync(ct))! < 0) throw new TimeoutException();
         var prior=await TeamReceipt(db,tx,user,actor,data.WarehouseId,data.SheetId,data.SubmissionId,ct);
         if(prior!=null) return prior.Matches(data)?prior:throw new CountConflict();
-        var sheet=await ReadTeam(db,tx,user,data.WarehouseId,data.SheetId,ct);
+        var add=data.Additions is { Length:>0 };
+        var sheet=await ReadTeam(db,tx,user,data.WarehouseId,data.SheetId,add,ct);
         var values=TeamValues(sheet with { Header=sheet.Header with { DemoData=data.DemoData } },data,limit);
         cmd.Parameters.Clear();
         cmd.CommandType=CommandType.StoredProcedure;
@@ -167,19 +194,22 @@ public sealed partial class SqlCountProcessing
         cmd.Parameters.AddWithValue("@captured",data.CreatedAt);
         cmd.Parameters.AddWithValue("@hash",Hash(data));
         cmd.Parameters.Add("@lines",SqlDbType.Xml).Value=new XElement("lines",values.Select(v =>
-            new XElement("item",new XAttribute("id",v.LineId),new XAttribute("qty",v.Quantity)))).ToString();
+            new XElement("item",new XAttribute("id",v.LineId),new XAttribute("qty",v.Quantity))),
+            data.Additions.Select(a=>new XElement("add",new XAttribute("client",a.ClientId),
+                new XAttribute("ref",a.ReferenceId),new XAttribute("unit",a.UnitId),
+                new XAttribute("condition",a.ConditionId),new XAttribute("qty",a.Quantity),
+                a.Expiry==null?null:new XAttribute("expiry",a.Expiry)))).ToString();
         try { await cmd.ExecuteNonQueryAsync(ct); }
         catch(SqlException ex) when(ex.Number is 51001 or 2627 or 2601) { throw new CountConflict(); }
         var result=await TeamReceipt(db,tx,user,actor,data.WarehouseId,data.SheetId,data.SubmissionId,ct)
             ?? throw new CountConflict();
-        await tx.CommitAsync(ct);
         return result;
     }
 
     public static CountValue[] TeamValues(BlindSheet sheet,CountSubmission data,int limit)
     {
         if(!sheet.CanSubmit || sheet.Previous==null || sheet.ReadOnlyLines==null || sheet.Header.Team==null || sheet.Revision==null ||
-            CountValidation.Validate(sheet,new(sheet.Revision,false),data,limit)!=null) throw new CountConflict();
+            CountValidation.Validate(sheet,new(sheet.Revision,sheet.CanAdd),data,limit)!=null) throw new CountConflict();
         var locked=sheet.ReadOnlyLines!.ToHashSet();
         foreach(var v in data.Values.Where(v=>locked.Contains(v.LineId)))
             if(!sheet.Previous!.TryGetValue(v.LineId,out var q) ||

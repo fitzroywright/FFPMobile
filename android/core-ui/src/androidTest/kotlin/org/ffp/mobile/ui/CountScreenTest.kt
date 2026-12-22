@@ -79,14 +79,19 @@ class CountScreenTest {
         compose.onNodeWithText("Submit for Processing").assertDoesNotExist()
     }
 
-    @Test fun blindDraft() {
+    @Test fun blindDraft() = draft(false)
+    @Test fun assignedRecount() = draft(true)
+    private fun draft(assigned: Boolean) {
         val account = AccountSession("Tester",Instant.now().plusSeconds(600),setOf("stock-counts"),accountId="tester")
-        val header = CountHeader(3,2,"North","007","Cycle A",null,"2026-12-01",100)
+        val header = CountHeader(3,2,"North","007","Cycle A",null,"2026-12-01",100,team=if(assigned)
+            TeamScope(23,1,"Annual count","Pair 1","A","Main","01","Leader",listOf("Counter")) else null)
         val sheet = BlindSheet(header,(1L..100L).map {
             BlindLine(it,"00" + it,if (it == 1L) "Rice" else "Box $it","Description","kg","Good","2028-04-01",code = "00" + it)
-        },revision = "revision-1")
+        },revision = "revision-1",canSubmit=assigned,
+            previous=if(assigned) mapOf(1L to "0",2L to "42.125") else null,
+            readOnlyLines=if(assigned) setOf(1L) else null)
         var queued = 0
-        val values = mutableMapOf<Long,String>()
+        val values = sheet.previous.orEmpty().toMutableMap()
         val source = object: DraftSource {
             override fun status(account: AccountSession,sheet: BlindSheet) = kotlinx.coroutines.flow.flowOf<String?>(null)
             override suspend fun returnSheet(account: AccountSession,state: CountState,reason: String) = fail("Unexpected return")
@@ -112,6 +117,18 @@ class CountScreenTest {
         compose.onNodeWithText("007 · Cycle A").assertIsDisplayed()
         capture("sheets")
         compose.onNodeWithText("007 · Cycle A").performClick()
+        if (assigned) {
+            compose.onNodeWithText("Team A",substring=true).assertExists()
+            compose.onNodeWithText("Leader:",substring=true).performClick()
+            compose.onNodeWithText("Counter").assertExists()
+            compose.onNodeWithText("Close").performClick()
+            compose.onNodeWithContentDescription("Count for Rice").assert(hasText("0"))
+            compose.onNodeWithContentDescription("Count for Box 2").assert(hasText("42.125"))
+            capture("recount")
+            compose.onNodeWithContentDescription("Count for Box 2").performTextReplacement("41")
+            compose.runOnIdle { assertEquals("41",values[2L]); assertEquals("0",values[1L]) }
+            return
+        }
         compose.onNodeWithText("0 / 100 entered").assertExists()
         compose.onNodeWithContentDescription("Count for Rice").performTextInput("0")
         compose.onNodeWithContentDescription("Count for Box 2").performTextInput("42.75")

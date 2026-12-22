@@ -7,12 +7,12 @@ CREATE TABLE dbo.PermissionPolicyUser(Oid uniqueidentifier PRIMARY KEY,UserName 
 CREATE TABLE dbo.PermissionUsers(Oid uniqueidentifier PRIMARY KEY);
 CREATE TABLE dbo.Employees(ID bigint PRIMARY KEY,LoginName nvarchar(80), Name nvarchar(80),IsActive bit);
 CREATE TABLE dbo.Warehouses(ID bigint PRIMARY KEY,Name nvarchar(80));
-CREATE TABLE dbo.CountSheets(ID bigint PRIMARY KEY,WarehouseID bigint,CountSheetNo bigint,Name nvarchar(100),
+CREATE TABLE dbo.CountSheets(ID bigint PRIMARY KEY,OperatingCountry uniqueidentifier,WarehouseID bigint,CountSheetNo bigint,Name nvarchar(100),
  Description nvarchar(500),DateCounted datetime,CycleCodeID bigint,IsPosted bit,IsInventoryLocked bit,IsDeleted bit,GCRecord int);
-CREATE TABLE dbo.CountSheetItems(ID bigint PRIMARY KEY,CountSheetID bigint,ProductNo nvarchar(50),Name nvarchar(400),
+CREATE TABLE dbo.CountSheetItems(ID bigint IDENTITY(7,1) PRIMARY KEY,OperatingCountry uniqueidentifier, DateCreated datetime,CountSheetID bigint,ProductNo nvarchar(50),Name nvarchar(400),
  Description nvarchar(500),UnitOfMeasureID bigint,ConditionTypeID bigint,ExpiryDate datetime,
  OptimisticLockField int,GCRecord int,Code nvarchar(100));
-CREATE TABLE dbo.Inventory(WarehouseID bigint,GCRecord int,IsActive bit,CycleCodeID bigint,
+CREATE TABLE dbo.Inventory(ID bigint IDENTITY PRIMARY KEY, WarehouseID bigint,GCRecord int,IsActive bit,CycleCodeID bigint,
  Location varchar(20),Bin varchar(20),Name nvarchar(400),Description nvarchar(500),UnitOfMeasureID bigint,
  ConditionTypeID bigint,ExpiryDate datetime,Code nvarchar(100));
 CREATE TABLE dbo.UnitsOfMeasure(ID bigint PRIMARY KEY,Name nvarchar(80));
@@ -29,8 +29,8 @@ INSERT dbo.PermissionUsers VALUES(@a),(@b);
 INSERT dbo.Employees VALUES(1,'leader1','Leader 1',1),(2,'leader2','Leader 2',1),(3,NULL,'Counter',1);
 INSERT dbo.Warehouses VALUES(1,'Warehouse');
 INSERT dbo.StockCountEvents(Name,StartDate,EndDate) VALUES('Annual',GETDATE(),GETDATE());
-INSERT dbo.CountSheets VALUES(5,1,123,'Stock',NULL,GETDATE(),NULL,0,0,0,NULL,1);
-INSERT dbo.CountSheetItems VALUES(7,5,NULL,'Rice','Bag',NULL,NULL,NULL,0,NULL,NULL);
+INSERT dbo.CountSheets VALUES(5,NULL,1,123,'Stock',NULL,GETDATE(),NULL,0,0,0,NULL,1);
+INSERT dbo.CountSheetItems VALUES(NULL,GETDATE(),5,NULL,'Rice','Bag',NULL,NULL,NULL,0,NULL,NULL);
 INSERT dbo.CountTeams(Name,Leader,LeaderAccount) VALUES('Team A',1,@a),('Team B',2,@b);
 INSERT dbo.CountTeamMembers(Team,Employee) VALUES(1,3);
 INSERT dbo.CountTeamPairs(Name,TeamA,TeamB) VALUES('Pair 1',1,2);

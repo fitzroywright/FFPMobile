@@ -16,6 +16,24 @@ public class TeamCountingTests
     }
 
     [Fact]
+    public void TeamAdditionsRequireAnAuthorizedCatalogueEntryAndDistinctIdentity()
+    {
+        var header=new CountHeader(SqlCountProcessing.WorkId(1,true),1,"Main","23","Stock",null,null,1,
+            Team:new(3,1,"Annual","Pair","A","Main",null,"Leader",[]));
+        var reference=new BlindLine(12,null,"Rice","Bag","lb","Good",null,2,3,"0012");
+        var sheet=new BlindSheet(header,[reference with {Id=7}],[reference],
+            [new(2,"lb"),new(4,"kg")],[new(3,"Good")],"rev","rev",true,true,true,new(),[]);
+        var addition=new NewCountValue(Guid.NewGuid(),12,"0012","Rice","Bag",4,3,null,"1.2345");
+        var data=new CountSubmission(1,Guid.NewGuid(),1,header.Id,"rev","rev",false,DateTimeOffset.UtcNow,
+            [new(7,"0")],[addition]);
+        Assert.Single(SqlCountProcessing.TeamValues(sheet,data,100));
+        Assert.Throws<CountConflict>(()=>SqlCountProcessing.TeamValues(sheet with {CanAdd=false},data,100));
+        foreach(var invalid in new[]{addition with {UnitId=2},addition with {ConditionId=42},
+            addition with {Code="12"},addition with {ReferenceId=99},addition with {Quantity="-1"}})
+            Assert.Throws<CountConflict>(()=>SqlCountProcessing.TeamValues(sheet,data with {Additions=[invalid]},100));
+    }
+
+    [Fact]
     public void RecountOnlyWritesRequestedLinesAndPreservesZero()
     {
         var header=new CountHeader(SqlCountProcessing.WorkId(1,false),1,"Main","23","Stock",null,null,2,
