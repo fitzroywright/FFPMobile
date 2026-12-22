@@ -7,7 +7,7 @@ import javax.net.ssl.X509TrustManager
 
 internal object MockSignIn {
     const val available = false
-    const val defaultEndpoint = "https://mobile.ffpja.org/"
+    val isolatedEndpoint: String? = null
 
     @Suppress("UNUSED_PARAMETER")
     fun credentialsHint(application: MobileApplication): String? = null

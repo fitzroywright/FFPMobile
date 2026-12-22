@@ -7,7 +7,7 @@
 3. Open **Tools > SDK Manager**. Install Android SDK Platform 37, Android SDK Build-Tools 36.0.0, Android SDK Platform-Tools, and Android Emulator. Select **File > Sync Project with Gradle Files**.
 4. Open **Tools > Device Manager** and start **FFP-Tablet** if it exists. To create one, select **Create device > Tablet > Pixel Tablet** and install an API 36 system image. Choose x86_64 on an Intel Mac or arm64 on Apple silicon. Rotate the emulator to landscape.
 5. In the run configuration selector, choose `app-field-officers`, `app-warehouse` or `app-security-post`, select the running emulator, and click **Run**. If needed, add an **Android App** run configuration and select the app's module.
-6. Tap **Open UI Preview** to browse that app's dashboard and screens. Use **Exit Preview** to return to sign-in.
+6. Confirm access to the internal network or approved VPN and sign in with an authorized AD account. Each installation needs device approval.
 
 Compile and target SDK are 37 and the minimum OS is Android 8.0 (API 26). The apps can install side by side.
 
@@ -32,15 +32,15 @@ In Android Studio, set the desired module to `debug` in **Build Variants** and u
 
 ## Private API endpoint
 
-For Warehouse AD sign-in, select **Use Active Directory** on a debug build, then confirm the approved API URL in **Device Settings**. Select **Register or Check Tablet** to enroll the Keystore-backed installation and obtain the installation ID without entering credentials. An authorized device administrator must approve the installation. After approval, FFPMobile.Api authenticates the employee through the Common.Security Active Directory provider for `FFTPJ.LOCAL` and obtains live permissions from the FFP Manager evaluator.
+The shared DeviceSettings origin for all three apps is `https://mobile.ffpja.org/` in both debug and release. Verify the [Kratos commissioning checklist](KRATOS-WAREHOUSE.md) before integration. Saved explicit overrides are preserved. Clear the override to return to the shared default. Each device installation uses its own Keystore identity.
 
-The Windows emulator debug build defaults to the loopback HTTPS helper at `https://localhost:7241/` through ADB reverse, with the same local certificate setup documented below. Release uses the configured private HTTPS endpoint and standard Android certificate trust.
+For isolated local integration only, set `https://localhost:7241/` explicitly in the debug app and configure ADB reverse with a matching helper certificate. Active Kratos work never uses this trust anchor.
 
 The API's default directory settings use `DC=FFTPJ,DC=LOCAL` with LDAPS on port 636 to `jmad01.fftpj.local` and `jmad02.fftpj.local`. Windows verified TLS against both named directory controllers. The approved mobile origin still needs internal DNS, a trusted certificate and a commissioned XAF evaluator for real employee access.
 
 If a device administrator also uses a mobile app, an approver can add that existing Common.Security account ID to `Security:Warehouse:AdditionalAdministratorAccountIds` for Warehouse or `Security:Applications:<application-id>:AdditionalAdministratorAccountIds` for Field Officers or Security Post. The account keeps its original AD binding and the app's evaluator must still authorize its modules.
 
-Field Officers and Security Post use the same private API, Common.Security AD provider and tablet approval controls. Select **Use Active Directory**, then **Register or Check Tablet** in each app. Each installation belongs to one application and requires its own approval. Configure each authoritative permission evaluator independently under `FfpManager:Applications:field-officers` or `FfpManager:Applications:security-post`. Each section takes an HTTPS `PermissionServiceOrigin`, an OpenBao `ServiceTokenSecret` and verified `Bindings` using the same format as Warehouse. The evaluator exposes `POST /v1/field-officers/permissions` or `POST /v1/security-post/permissions` and returns the same decision shape as the Warehouse evaluator. Missing bindings or decisions prevent live access.
+Field Officers and Security Post use the same private API, Common.Security AD provider and tablet approval controls. Enroll each installation with the approved device administrator. Each installation belongs to one application and requires its own approval. Configure each authoritative permission evaluator independently under `FfpManager:Applications:field-officers` or `FfpManager:Applications:security-post`. Each section takes an HTTPS `PermissionServiceOrigin`, an OpenBao `ServiceTokenSecret` and verified `Bindings` using the same format as Warehouse. The evaluator exposes `POST /v1/field-officers/permissions` or `POST /v1/security-post/permissions` and returns the same decision shape as the Warehouse evaluator. Missing bindings or decisions prevent live access.
 
 ## Windows Mock sign-in
 

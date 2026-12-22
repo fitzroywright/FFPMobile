@@ -1,73 +1,67 @@
-# Kratos installation and rollback
+# FFP Mobile on Kratos
 
-Install only on the internal organizational network. Use private DNS for `mobile.ffpja.org`. Replace the documentation addresses in the nginx template with the approved Kratos private bind address, Warehouse tablet ranges, VPN ranges and management subnet. Confirm the host firewall and upstream firewall reject public ingress. Configure private certificates trusted by tablets and by the local curl health probe. Kratos must reach the approved FFTPJ.LOCAL LDAPS controllers, OpenBao and the XAF evaluator. Only the evaluator requires access to JMDB01.
+The standard integration origin for Warehouse Operations, Field Officer and Security Post is `https://mobile.ffpja.org/`. Both Android build variants use the same default. A saved explicit HTTPS override wins. Clear the override in Device Settings to return to Kratos. Do not uninstall the apps to switch environments. Do not distribute a release until the service and dependency checks below pass.
 
-From Windows PowerShell, stage the non-secret templates on Kratos. Supply the authorized SSH username. Then connect to Kratos for the one-time setup.
+## Release order
+
+1. Extend the existing FFPMobile.Api and FFPMobile.FfpManagerBridge contracts compatibly. Keep SQL, directory access and secrets on the server.
+2. Build and verify the Bridge. Deploy the compatible version to Kratos first.
+3. Complete Android changes and check on approved installations against Kratos. Use read-only validation on FFPJM. Test writes belong on a separately approved test origin and database with separate credentials and device approvals.
+4. Publish Android updates through the existing updater only after authorization. Never copy transaction queues or cached accounts between origins. The outbox scopes work by origin and employee and snapshots include the configured data classification. Do not repoint an existing origin at a different database.
+
+Local developer services are opt-in. Select the isolated HTTPS origin explicitly on the test device. Debug builds reserve the local helper trust anchor for that exact origin. Release builds use system trust. Keep automated tests isolated from live AD and SQL.
+
+## Infrastructure
+
+Kratos runs Debian 13 x86-64 with nginx, systemd and ASP.NET Core 11. Reserve 127.0.0.1:5197 for this service. Keep the separate Request Portal FFP Manager bridge and its SQL identity untouched. The mobile service is aegis-ffpmobile-services, with an unprivileged system identity of the same name. Releases are under /opt/aegis-ffpmobile-services/releases and current is an atomic symlink. Device and Common.Security stores survive releases under /var/lib/aegis-ffpmobile-services. Use protected backups for both. Existing sessions expire on restart.
+
+Provision private A record mobile.ffpja.org on the internal ffpja.org zone pointing to 10.10.0.207 after approval. Use the existing trusted wildcard certificate files in /etc/ssl/ffpja.org. Confirm the certificate owner's automated renewal job actually replaces adminCertificates.fullchain and adminCertificates.key and performs a validated nginx reload. A running Certbot timer alone is insufficient evidence. Verify the served leaf and expiry with openssl after renewal. The probe fails within 14 days of expiry.
+
+The new SNI host uses the existing wildcard listeners. The generated ACL accepts loopback and only the explicitly approved LAN and VPN networks. Administration and version metadata are loopback-only. Validate both IP families and trusted source addresses after any upstream proxy or NAT. Do not create a public record or permit direct Internet ingress. Confirm the external firewall blocks unauthorized ingress. No AD, database or backend ports should be forwarded.
+
+## Commissioning
+
+Use a clean checkout with .NET 11 and the compatible Common.Security and Common repositories. From Windows PowerShell run
 
 ```powershell
-Set-Location D:\Projects\FFPMobile
-$kratosUser = 'your-authorized-ssh-user'
-scp -o "User=$kratosUser" -r .\deploy\kratos kratos:ffpmobile-bootstrap
-ssh -l $kratosUser kratos
+$operator = 'fwright@fftpj.local'
+.\scripts\Deploy-FFPMobile-Kratos.ps1 -UserName $operator -StageOnly -ProjectsRoot D:\Projects
 ```
 
-On Kratos, with administrator approval, install the ASP.NET Core .NET 11 runtime using the organizational package process. Confirm `dotnet --list-runtimes` includes the 11.0 ASP.NET Core runtime. The following commands prepare the install directories and restricted service account. Use the site's nginx layout if it differs from `sites-available` and `sites-enabled`.
+The script tests the API, publishes Linux x64, archives it and verifies SHA-256 over host-key-verified SSH. The release ID names a private directory under ~/ffpmobile-staging. The following one-time operations require an authorized Kratos administrator. Review scripts before installation. Use the generated release ID in place of RELEASE.
 
 ```bash
-sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin aegis-ffpmobile-services
-sudo install -d -m 0755 /opt/aegis-ffpmobile-services/releases
-sudo install -d -m 0750 -o aegis-ffpmobile-services -g aegis-ffpmobile-services /var/lib/aegis-ffpmobile-services
-sudo install -d -m 0750 -o root -g aegis-ffpmobile-services /etc/aegis/ffpmobile
-sudo install -m 0755 ~/ffpmobile-bootstrap/aegis-deploy-ffpmobile /usr/local/sbin/aegis-deploy-ffpmobile
-sudo install -m 0644 ~/ffpmobile-bootstrap/aegis-ffpmobile-services.service /etc/systemd/system/
-sudo install -m 0640 -o root -g aegis-ffpmobile-services ~/ffpmobile-bootstrap/appsettings.private.example.json /etc/aegis/ffpmobile/appsettings.private.json
+cd ~/ffpmobile-staging/RELEASE/kratos
+sudo bash ffpmobile-bootstrap prepare
 sudoedit /etc/aegis/ffpmobile/appsettings.private.json
-sudo install -m 0644 ~/ffpmobile-bootstrap/mobile.ffpja.org.conf /etc/nginx/sites-available/mobile.ffpja.org.conf
-sudoedit /etc/nginx/sites-available/mobile.ffpja.org.conf
-sudo ln -s /etc/nginx/sites-available/mobile.ffpja.org.conf /etc/nginx/sites-enabled/mobile.ffpja.org.conf
-sudo nginx -t
-sudo systemctl reload nginx
-sudo systemctl daemon-reload
 ```
 
-Give only authorized deployment operators sudo access to the root-owned `/usr/local/sbin/aegis-deploy-ffpmobile` using the local Aegis deployment policy. The script accepts only `deploy` or `rollback` plus a generated release ID. Keep the service account isolated from other applications. Load the approved account bindings and set ownership of the original database file to the service identity if the import runs under a different privileged account.
+Preparation creates only the mobile identity, directories, service and deployment tools. Existing protected settings are retained. Restrict permitted deployment operators to the reviewed root-owned aegis-deploy-ffpmobile helper. The existing general Aegis deployment script does not manage this service. Do not reuse another app's credentials or deploy to its directories.
 
-## OpenBao
+### Required protected inputs
 
-Run these commands from an authenticated OpenBao administrator shell with the approved policy file present. Use a dedicated AppRole and the single KV v2 read path in `ffpmobile-openbao.hcl`. Populate the `value` field with the service bearer issued by the internal XAF evaluator through the organization's secure secret input procedure.
+- Supply administrator IDs and verified Common.Security account bindings. Provision the existing offline signing key corresponding to the Android verification key via Offline:PrivateKeyPath if offline access is commissioned. Never generate a replacement key during deployment.
+- Configure all three XAF evaluator HTTPS origins and Bindings dictionaries in the protected settings. Each account maps to DirectoryId, SubjectId and UserId. The evaluators must serve /v1/warehouse, /v1/field-officers and /v1/security-post permission and readiness routes. Confirm actual grants with the permission-service operator. Verify both LDAPS controllers using trusted certificates. Do not enable mock login or the development SQL user.
+- Provision a dedicated production OpenBao AppRole using the restricted KV v2 policy ffpmobile-openbao.hcl. Use approved secure input to create the evaluator bearer and inventory connection secrets. Supply RoleId and the protected SecretId file, owned by root and readable by the mobile service group only (0640). Arrange credential rotation and test reauthentication after restart. Do not use a short-lived SecretId without rotation. Never put keys in the bundle, GoCD variables printed in logs, or Git.
+- The Kratos target is JMDB01.fftpj.local TCP 1433, database FFPJM. Require the SQL server certificate chain and hostname to validate. Use separate read-only and count-processing identities. Keep StockCount:EnableProcessing false until the DBA verifies the reviewed history and correction schema, role and procedures exist in FFPJM and approves writes. The two SQL migrations in this repository are FFP test only. Never run them against FFPJM. Grant the separate count policy only after commissioning. Readiness with writes enabled verifies the processor's restricted access and required objects. An inventory-only deployment does not certify Stock Count processing.
 
 ```bash
-bao policy write aegis-ffpmobile ffpmobile-openbao.hcl
-bao write auth/approle/role/aegis-ffpmobile token_policies=aegis-ffpmobile token_ttl=15m token_max_ttl=1h token_num_uses=0 secret_id_num_uses=0 secret_id_ttl=24h
-bao read auth/approle/role/aegis-ffpmobile/role-id
-bao write -f auth/approle/role/aegis-ffpmobile/secret-id
+sudo /usr/local/sbin/ffpmobile-validate
+sudo -u aegis-ffpmobile-services /usr/local/sbin/ffpmobile-validate
 ```
 
-Enter the RoleId and trusted OpenBao HTTPS endpoint in the protected JSON. Deliver the SecretId to `/etc/aegis/ffpmobile/openbao-secret-id`, owner `root:aegis-ffpmobile-services`, mode `0640`. This follows the Aegis.Operations bridge convention for a protected, reusable, rotating bootstrap file so health checks, service restarts and rollback can authenticate. Arrange rotation before the chosen TTL. Verify allowed read, denied cross-application access and successful reauthentication after a restart. `/health/ready` requires successful resolution of the service bearer and the evaluator's authenticated health response.
-
-## Deploy from Windows
-
-After the private endpoint, AD, account bindings, OpenBao and evaluator are commissioned, run this from PowerShell. The script tests, publishes for linux-x64, uploads the release, restarts the service and checks both HTTPS health endpoints. If health checks fail, it restores the previous release or stops an unsuccessful first installation.
+Only after approval for the nginx change and specific CIDRs, run `sudo bash ffpmobile-bootstrap enable-approved-proxy "$LAN_CIDR" "$VPN_CIDR"`. This validates nginx before reload. A first activation requires the proxy, private credentials and dependencies to be ready. Use the Windows commands below.
 
 ```powershell
-Set-Location D:\Projects\FFPMobile
-.\scripts\Deploy-FFPMobile-Kratos.ps1 -HostName kratos -UserName $kratosUser
-curl.exe --fail https://mobile.ffpja.org/health
-curl.exe --fail https://mobile.ffpja.org/health/ready
+.\scripts\Deploy-FFPMobile-Kratos.ps1 -UserName $operator -ActivateRelease $release
+.\scripts\Deploy-FFPMobile-Kratos.ps1 -UserName $operator
+.\scripts\Deploy-FFPMobile-Kratos.ps1 -UserName $operator -RollbackRelease $previousRelease
 ```
 
-Enable start on boot after the first healthy deployment.
+These are alternatives for staged activation, subsequent deployment, and rollback. The helper prints the previous release. Failure restores that release and rechecks it, or stops an unsuccessful first installation. Never restore an old database over newer pending work. The optional GoCD job should invoke the same script under the approved deployment identity and use the organization's existing result notifications. No webhook is embedded.
 
-```bash
-sudo systemctl enable aegis-ffpmobile-services
-sudo systemctl status aegis-ffpmobile-services
-sudo journalctl -u aegis-ffpmobile-services -n 100
-readlink /opt/aegis-ffpmobile-services/current
-```
+## Operational verification
 
-`/health` reports liveness. `/health/ready` checks the account and device stores, AD reachability via Common.Diagnostics and the authorized XAF readiness endpoint. Verify a trusted LDAPS bind during commissioning with an approved test employee. For rollback, use the release ID recorded before the attempted deployment. The account and tablet state directories are shared across releases, so retain protected backups and check schema compatibility before any future migration. A service restart expires existing mobile sessions.
+Verify the service is enabled and active, then run /usr/local/sbin/ffpmobile-probe. Inspect journalctl -u aegis-ffpmobile-services and journalctl -u ffpmobile-monitor.service. The monitor runs every five minutes. Route unit failures and sustained 401, 429 or 503 responses through approved monitoring. Use the restricted /health/version response for release ID, application version and process uptime. Verify a controlled restart before cutover. Coordinate any later production restart with the service owner.
 
-```powershell
-.\scripts\Deploy-FFPMobile-Kratos.ps1 -HostName kratos -UserName $kratosUser -RollbackRelease $previousReleaseId
-curl.exe --fail https://mobile.ffpja.org/health/ready
-```
+From LAN and VPN, verify private DNS and normal certificate validation, then GET /health and /health/ready. Check that unauthenticated inventory requests fail. Using approved physical or emulator installations verify enrollment, AD login, effective permissions for each app, session renewal and expiry, an allowed and a denied warehouse, inventory search and details, and the unposted count list and /api/warehouses/stock-counts/status. Never submit a live count as a deployment check. Record access denials and check that public and admin endpoints remain restricted.

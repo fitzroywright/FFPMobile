@@ -24,6 +24,14 @@ if (Environment.GetEnvironmentVariable("FFPMOBILE_CONFIG_FILE") is { Length: > 0
     configuration.AddEnvironmentVariables();
     configuration.AddCommandLine(args);
 }
+var kratos=configuration.GetValue<bool>("Kratos:Enabled");
+if (kratos)
+{
+    builder.Logging.ClearProviders();
+    builder.Logging.AddJsonConsole();
+    builder.Logging.AddFilter("System.Net.Http.HttpClient",LogLevel.Warning);
+    builder.Services.Configure<HostOptions>(options=>options.ShutdownTimeout=TimeSpan.FromSeconds(25));
+}
 builder.WebHost.ConfigureKestrel(options => options.Limits.MaxRequestBodySize = 8192);
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
@@ -63,8 +71,8 @@ builder.Services.AddSingleton<IInventoryReader>(sp => new ManagerInventoryReader
         var configured = configuration.GetConnectionString("FfpManager");
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
     }
-    return await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
-        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct);
+    return KratosDeployment.Connection(await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
+        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct),kratos);
 }, trustDevelopmentCertificate: builder.Environment.IsDevelopment() &&
     !configuration.GetValue<bool>("Ingress:TrustLoopbackProxy") &&
     configuration.GetValue<bool>("Development:TrustInventorySqlCertificate")));
@@ -77,8 +85,8 @@ if (configuration.GetValue<bool>("StockCount:EnableProcessing"))
     {
         if (localTest) return configuration.GetConnectionString("FfpManager")
             ?? throw new InvalidOperationException("Missing FFP test connection");
-        return await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
-            configuration["StockCount:ConnectionSecret"] ?? "ffpmobile-count-processor",ct);
+        return KratosDeployment.Connection(await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
+            configuration["StockCount:ConnectionSecret"] ?? "ffpmobile-count-processor",ct),kratos);
     },sp.GetRequiredService<IWarehousePermissionSource>(),localTest));
 }
 var erp = configuration.GetSection("FfpManager");
@@ -156,6 +164,7 @@ app.Use(async (context, next) =>
     context.Response.Headers.CacheControl = "no-store";
     await next(context);
 });
+KratosDeployment.Configure(app);
 app.UseRateLimiter();
 if (app.Environment.IsDevelopment()) app.MapOpenApi();
 app.MapWarehouseEndpoints();

@@ -1,62 +1,73 @@
-#!/usr/bin/env bash
+#!/bin/bash
 set -euo pipefail
-
+umask 022
 root=/opt/aegis-ffpmobile-services
 service=aegis-ffpmobile-services
-if [[ $# -ne 2 || ! $2 =~ ^[0-9a-f]{32}$ ]]; then
+if [[ $# -ne 2 || ! $2 =~ ^[0-9a-f]{32}$ || ! $1 =~ ^(deploy|rollback)$ ]]; then
     echo 'Usage: aegis-deploy-ffpmobile deploy|rollback <32-hex-release>' >&2
     exit 2
 fi
-operation=$1
 release=$2
 target="$root/releases/$release"
 exec 9>"$root/.deploy.lock"
 flock -n 9
-
+/usr/local/sbin/ffpmobile-validate
+runuser -u "$service" -- /usr/local/sbin/ffpmobile-validate
+dotnet --list-runtimes | grep -q '^Microsoft.AspNetCore.App 11\.'
+systemctl cat "$service" >/dev/null
+if [[ $1 == deploy ]]; then
+    test ! -e "$target"
+    install -d -m 0755 "$target"
+    install -d -m 0700 -o "$service" -g "$service" "$target/incoming"
+    runuser -u "$service" -- python3 -c '
+import sys,tarfile
+with tarfile.open(fileobj=sys.stdin.buffer,mode="r|gz") as tar:
+    n=0
+    for m in tar:
+        n+=m.size
+        if n>512*1024*1024 or not (m.isfile() or m.isdir()): sys.exit("Invalid release")
+        tar.extract(m,path=sys.argv[1],filter="data")' "$target/incoming"
+    test -f "$target/incoming/FFPMobile.Api.dll"
+    test -f "$target/incoming/FFPMobile.FfpManagerBridge.dll"
+    test ! -e "$target/incoming/appsettings.private.json"
+    chown -hR root:root "$target/incoming"
+    chmod -R u=rwX,go=rX "$target/incoming"
+    printf '%s\n' "$release" >"$target/incoming/release-id"
+    mv -T "$target/incoming" "$target/app"
+fi
+test -f "$target/app/FFPMobile.Api.dll"
+test "$(cat "$target/app/release-id")" = "$release"
+previous=$(readlink "$root/current" || true)
 switch_release() {
     ln -sfnT "$1" "$root/.next"
     mv -Tf "$root/.next" "$root/current"
 }
-check_health() {
-    local endpoint=$1
-    for attempt in {1..20}; do
-        if curl --noproxy '*' --fail --silent --max-time 5 --resolve mobile.ffpja.org:443:127.0.0.1             "https://mobile.ffpja.org/$endpoint" >/dev/null; then
-            return 0
-        fi
-        sleep 2
+probe() {
+    for attempt in {1..8}; do
+        if /usr/local/sbin/ffpmobile-probe "$1"; then return 0; fi
+        sleep 3
     done
     return 1
 }
-
-case "$operation" in
-    deploy)
-        test ! -e "$target"
-        install -d -m 0755 "$target"
-        # Read the upload through stdin and unpack with the unprivileged service account.
-        install -d -m 0700 -o "$service" -g "$service" "$target/app"
-        runuser -u "$service" -- tar -xzf - --no-same-owner --no-same-permissions -C "$target/app"
-        test -f "$target/app/FFPMobile.Api.dll"
-        chown -hR root:root "$target/app"
-        chmod 0755 "$target/app"
-        ;;
-    rollback)
-        test -f "$target/app/FFPMobile.Api.dll"
-        ;;
-    *) exit 2 ;;
-esac
-
-previous=$(readlink "$root/current" || true)
+restore() {
+    trap - ERR INT TERM
+    echo "Deployment failed, restoring previous release" >&2
+    if [[ -n $previous ]]; then
+        switch_release "$previous"
+        systemctl restart "$service"
+        probe "$(cat "$previous/release-id")"
+    else
+        systemctl stop "$service"
+        unlink "$root/current"
+    fi
+    exit 1
+}
+echo "Previous deployment: ${previous:-none}"
 switch_release "$target/app"
-if systemctl restart "$service" && check_health health && check_health health/ready; then
-    echo "Active FFPMobile release $release"
-    exit 0
-fi
-if [[ -n $previous ]]; then
-    switch_release "$previous"
-    systemctl restart "$service"
-else
-    systemctl stop "$service"
-    unlink "$root/current"
-fi
-echo "Health checks failed for release $release. Restored previous release when available." >&2
-exit 1
+trap restore ERR INT TERM
+systemctl restart "$service"
+probe "$release"
+systemctl enable "$service"
+systemctl enable --now ffpmobile-monitor.timer
+trap - ERR INT TERM
+echo "Active release $release"

@@ -1,0 +1,12 @@
+#!/bin/bash
+set -euo pipefail
+url=https://mobile.ffpja.org
+options=(--noproxy '*' --fail --silent --show-error --connect-timeout 3 --max-time 18 --resolve mobile.ffpja.org:443:127.0.0.1)
+curl "${options[@]}" "$url/health" | python3 -c 'import json,sys;sys.exit(json.load(sys.stdin).get("status")!="alive")'
+curl "${options[@]}" "$url/health/ready" | python3 -c 'import json,sys;sys.exit(json.load(sys.stdin).get("status")!="ready")'
+curl "${options[@]}" "$url/health/version" | python3 -c 'import json,sys
+v=json.load(sys.stdin)
+if sys.argv[1] and v.get("release")!=sys.argv[1]: sys.exit("Unexpected release")
+print("Healthy release",v["release"],"version",v["version"],"uptime",v["uptimeSeconds"])' "${1:-}"
+openssl s_client -connect 127.0.0.1:443 -servername mobile.ffpja.org -verify_return_error </dev/null 2>/dev/null |
+    openssl x509 -noout -checkend 1209600

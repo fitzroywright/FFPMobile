@@ -1,5 +1,7 @@
 # Warehouse Inventory Listing
 
+Use [Kratos](KRATOS-WAREHOUSE.md) for integration. Local API commands below are for explicit isolation only. Use a dedicated test environment for transactions.
+
 ## Service boundary
 
 The .NET 11 host in services/FFPMobile.Api extends the signed device API. FFPMobile.FfpManagerBridge supplies IInventoryReader and ManagerInventoryReader. SQL Server is internal only. The mobile contract uses WarehouseOption, InventoryPage and InventoryRow. Replacement providers must preserve the authorization boundary, grouping and paging contract.

@@ -1,6 +1,6 @@
 # FFP Mobile
 
-Three native Android tablet apps share a Kotlin and Jetpack Compose foundation. Each installs separately and opens to a branded sign-in screen and an isolated UI preview.
+Three native Android applications share Kotlin, Jetpack Compose and a common HTTPS API configuration. Their default integration target is `https://mobile.ffpja.org/`. See [Kratos commissioning and rollback](docs/KRATOS-WAREHOUSE.md) for prerequisites.
 
 | App | Android package |
 | --- | --- |
@@ -10,4 +10,4 @@ Three native Android tablet apps share a Kotlin and Jetpack Compose foundation. 
 
 Open `android/` in Android Studio. See the [Android development guide](docs/ANDROID.md) for setup, APKs, the emulator and device settings.
 
-The .NET API under `services/FFPMobile.Api` contains the Warehouse authentication and tablet enrollment endpoints. The Kotlin apps currently offer UI previews. Live sign-in, enrollment and transaction synchronization still need to be integrated into the Kotlin apps. See the [architecture](docs/ARCHITECTURE.md) and [release gates](docs/IMPLEMENTATION.md).
+Build, verify and deploy backward-compatible API changes before distributing dependent Android updates. The service under `services/FFPMobile.Api` hosts `FFPMobile.FfpManagerBridge`. Keep all database connections server-side.

@@ -19,11 +19,13 @@ import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
+internal const val KRATOS_ENDPOINT = "https://mobile.ffpja.org/"
+
 @Singleton
 class DeviceSettings @Inject constructor(@ApplicationContext context: Context) {
     private val preferences = context.getSharedPreferences("ffp_device", Context.MODE_PRIVATE)
 
-    fun endpoint(): String = preferences.getString("api-endpoint", MockSignIn.defaultEndpoint).orEmpty()
+    fun endpoint(): String = preferences.getString("api-endpoint", null)?.takeIf { it.isNotBlank() } ?: KRATOS_ENDPOINT
 
     fun saveEndpoint(value: String): Boolean {
         val endpoint = if (value.isBlank()) "" else privateEndpoint(value) ?: return false

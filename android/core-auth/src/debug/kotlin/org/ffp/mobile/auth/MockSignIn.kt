@@ -14,7 +14,7 @@ import javax.net.ssl.X509TrustManager
 
 internal object MockSignIn {
     const val available = true
-    const val defaultEndpoint = "https://localhost:7241/"
+    const val isolatedEndpoint = "https://localhost:7241/"
     private const val demoPassword = "demo"
 
     private fun loginName(application: MobileApplication): String = when (application) {
@@ -27,7 +27,7 @@ internal object MockSignIn {
         "Mock sign-in · ${loginName(application)} / $demoPassword"
 
     fun localTrust(context: Context, endpoint: String): X509TrustManager? {
-        if (endpoint != defaultEndpoint) return null
+        if (endpoint != isolatedEndpoint) return null
         val certificate = try {
             context.assets.open("warehouse-mock.cer").use { CertificateFactory.getInstance("X.509").generateCertificate(it) }
         } catch (_: FileNotFoundException) {
@@ -45,7 +45,7 @@ internal object MockSignIn {
         context: Context, api: MobileApiFactory, application: MobileApplication, username: String, password: String,
     ): AccountSession {
         val response = try {
-            api.create(defaultEndpoint, localTrust(context, defaultEndpoint))
+            api.create(isolatedEndpoint, localTrust(context, isolatedEndpoint))
                 .mockLogin(LoginRequest(username, password, application.apiId))
         } catch (failure: HttpException) {
             if (failure.code() == 401)

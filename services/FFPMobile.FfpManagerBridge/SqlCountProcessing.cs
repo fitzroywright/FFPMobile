@@ -42,6 +42,21 @@ public sealed partial class SqlCountProcessing(
         catch { await db.DisposeAsync(); throw; }
     }
 
+    public async Task<bool> ReadyAsync(CancellationToken ct)
+    {
+        await using var db=await OpenAsync(ct);
+        using var cmd=db.CreateCommand();
+        cmd.CommandText="""
+            SELECT CASE WHEN HAS_PERMS_BY_NAME('dbo.AcceptMobileCount','OBJECT','EXECUTE')=1
+                AND HAS_PERMS_BY_NAME('dbo.ReturnMobileCount','OBJECT','EXECUTE')=1
+                AND HAS_PERMS_BY_NAME('dbo.MobileCountStatus','OBJECT','SELECT')=1
+                AND HAS_PERMS_BY_NAME('dbo.CountSheetSubmissions','OBJECT','SELECT')=1
+                AND HAS_PERMS_BY_NAME('dbo.CountSheetSubmissionItems','OBJECT','SELECT')=1
+                THEN 1 ELSE 0 END
+            """;
+        return Equals(await cmd.ExecuteScalarAsync(ct),1);
+    }
+
     private async Task<bool> Allowed(CountActor actor,long warehouse,CancellationToken ct) =>
         (await permissions.CountSubmissionWarehousesAsync(actor.Employee,ct)).Contains(warehouse);
 

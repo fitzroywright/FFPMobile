@@ -34,7 +34,7 @@ internal fun InventoryRequest.parameters(): Map<String,String> = buildMap {
 
 // ADB reverse reaches localhost even when Android has no active default network.
 internal fun canReachInventory(origin: String, online: Boolean) =
-    online || origin == "https://localhost:7241/"
+    online || origin == MockSignIn.isolatedEndpoint
 
 data class InventoryResult(val warehouses: List<WarehouseOption>, val page: InventoryPage?,
     val cached: Boolean, val message: String? = null)

@@ -11,7 +11,10 @@ class InventoryCacheTest {
         assertFalse(InventoryRequest().parameters().containsKey("search"))
         assertFalse(InventoryRequest(search = "  ", records = true).parameters().containsKey("search"))
         assertEquals("rice", InventoryRequest(search = " rice ").parameters()["search"])
-        assertTrue(canReachInventory("https://localhost:7241/", false))
+        assertEquals("https://mobile.ffpja.org/", privateEndpoint(KRATOS_ENDPOINT))
+        assertFalse(canReachInventory(KRATOS_ENDPOINT, false))
+        assertNotEquals(KRATOS_ENDPOINT, MockSignIn.isolatedEndpoint)
+        assertEquals(MockSignIn.available, canReachInventory("https://localhost:7241/", false))
         assertFalse(canReachInventory("https://warehouse.example/", false))
         assertTrue(canReachInventory("https://warehouse.example/", true))
     }

@@ -1,0 +1,39 @@
+#!/usr/bin/python3
+import json, os, pathlib, stat, sys, urllib.parse, uuid
+p=pathlib.Path("/etc/aegis/ffpmobile/appsettings.private.json")
+def check(condition,message):
+    if not condition: sys.exit(message)
+def protected(path):
+    st=path.stat()
+    check(stat.S_ISREG(st.st_mode) and st.st_uid==0 and not (st.st_mode & 0o027)
+          and not path.is_symlink() and st.st_size>0, "Missing or unsafe protected file")
+def https(value):
+    u=urllib.parse.urlsplit(value)
+    check(u.scheme=="https" and u.hostname and not u.username and not u.password and not u.query
+          and not u.fragment and u.path in ("","/") and "replace" not in u.hostname,"Approved HTTPS origin required")
+try:
+    protected(p)
+    c=json.loads(p.read_text())
+    check(not c.get("ConnectionStrings") and not c.get("Development") and not c.get("Kestrel")
+          and not c.get("Urls"), "Remove server overrides and inline connection strings")
+    erp=c["FfpManager"]
+    check(not erp.get("DemoData") and not erp.get("UseXafAdministrativeRoles"),"Require operational XAF decisions")
+    for a in (erp,erp["Applications"]["field-officers"],erp["Applications"]["security-post"]):
+        https(a["PermissionServiceOrigin"])
+        check(a["Bindings"],"Missing XAF bindings")
+        for user,b in a["Bindings"].items():
+            check(user and all(uuid.UUID(b[k]).int for k in ("DirectoryId","SubjectId","UserId")),"Invalid binding")
+    check(c["Devices"]["AdministratorAccountIds"],"No authorized device administrators")
+    check(c["Security"]["ActiveDirectory"]["Servers"],"No directory servers")
+    check(c["CommonSecrets"]["Mode"]=="Production","OpenBao production mode required")
+    provider=c["CommonSecrets"]["Providers"]["PrimarySecrets"]
+    s=provider["Settings"]
+    check(provider["Type"]=="OpenBao" and s["Enabled"] and s["RequireHttps"] and s["RoleId"]
+          and s["RequireSecretIdFileInProduction"] and not s["DeleteSecretIdFileAfterRead"],"Check OpenBao bootstrap")
+    https(s["Address"])
+    protected(pathlib.Path(s["SecretIdFile"]))
+    if c.get("Offline",{}).get("PrivateKeyPath"): protected(pathlib.Path(c["Offline"]["PrivateKeyPath"]))
+    check(c["StockCount"]["MaxBytes"]<=4194304,"Stock Count limit exceeds the proxy limit")
+except (ValueError, KeyError, TypeError, OSError, AttributeError):
+    sys.exit("Missing or invalid private FFP Mobile configuration")
+print("Protected configuration verified")

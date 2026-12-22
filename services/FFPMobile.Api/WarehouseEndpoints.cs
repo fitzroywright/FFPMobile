@@ -33,8 +33,11 @@ public static partial class WarehouseEndpoints
         {
             _ = accounts.Find("ffpmobile-readiness-probe");
             _ = devices.Find("ffpmobile-readiness-probe");
+            using var timeout=CancellationTokenSource.CreateLinkedTokenSource(ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(14));
+            ct=timeout.Token;
             var directory = probes.OfType<ActiveDirectoryDependencyProbe>().SingleOrDefault();
-            bool ready = directory is not null && (await directory.VerifyAsync(ct)).Passed && await permissions.IsReadyAsync(ct) && await InventoryReady(app, ct);
+            bool ready = directory is not null && (await directory.VerifyAsync(ct)).Passed && await permissions.IsReadyAsync(ct) && await InventoryReady(app, ct) && await KratosDeployment.Dependencies(app,ct);
             return Results.Json(new { status = ready ? "ready" : "unavailable" }, statusCode: ready ? 200 : 503);
         });
 
