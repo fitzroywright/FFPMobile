@@ -44,6 +44,12 @@ interface OutboxTransport {
     suspend fun reconcile(entry: OutboxEntry): ServerReceipt
 }
 
+@Singleton
+class WarehouseSessions @Inject constructor(): SyncSessionProvider {
+    @Volatile var session: SyncSession? = null
+    override fun activeSession() = session
+}
+
 interface SyncSessionProvider {
     /** Return the same instance for the life of the current authenticated session. */
     fun activeSession(): SyncSession?
@@ -114,6 +120,12 @@ class OutboxWorker(context: Context, parameters: WorkerParameters) :
             val batch = dao.pending(scope.applicationId, scope.accountId, afterTime, afterId, BATCH_SIZE)
             for (entry in batch) {
                 if (graph.sessions().activeSession() !== session) return@withContext Result.success()
+                if (entry.kind != org.ffp.mobile.database.TransactionKind.INVENTORY_COUNT ||
+                    entry.stage == TransactionStage.ACCEPTED || entry.stage == TransactionStage.APPROVED) {
+                    afterTime = entry.createdAtMillis
+                    afterId = entry.id
+                    continue
+                }
                 try {
                     val receipt = if (entry.stage == TransactionStage.LOCALLY_SAVED) {
                         session.transport.submit(entry, idempotencyKey = entry.id)
@@ -121,7 +133,9 @@ class OutboxWorker(context: Context, parameters: WorkerParameters) :
                         session.transport.reconcile(entry)
                     }
                     if (receipt.canApplyTo(entry)) {
-                        dao.reconcile(entry.id, entry.serverRevision, receipt.stage, receipt.revision, receipt.issue)
+                        if (dao.reconcile(entry.id, entry.serverRevision, receipt.stage, receipt.revision, receipt.issue) == 1 &&
+                            receipt.stage == TransactionStage.ACCEPTED) applicationContext.getSharedPreferences("sync-history",0)
+                            .edit().putLong(scope.toString(),System.currentTimeMillis()).apply()
                     }
                 } catch (_: IOException) {
                     retry = true
@@ -153,9 +167,6 @@ object SyncModule {
     fun database(@ApplicationContext context: Context, vault: KeystoreVault): MobileDatabase =
         MobileDatabase.open(context, vault)
 
-    // Production transport requires the versioned transaction API and commissioned enrollment.
     @Provides
-    fun sessions(): SyncSessionProvider = object : SyncSessionProvider {
-        override fun activeSession(): SyncSession? = null
-    }
+    fun sessions(state: WarehouseSessions): SyncSessionProvider = state
 }

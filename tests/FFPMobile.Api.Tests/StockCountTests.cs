@@ -1,0 +1,44 @@
+using FFPMobile.FfpManagerBridge;
+using Xunit;
+
+namespace FFPMobile.Tests;
+
+public sealed class StockCountTests
+{
+    [Fact]
+    public void ValidateCurrentSnapshotWithoutChoosingAStage()
+    {
+        var line = new BlindLine(1,null,"Soap","Blue","Box","Good",null,2,3,"0003");
+        var current = new BlindSheet(new(5,2,"North","001","Test",null,null,1),[line],
+            [line],[new(2,"Box"),new(4,"Each")],[new(3,"Good")]);
+        var window = new CountWindow("opaque-id","rev",true,true);
+        var submission = new CountSubmission(1,Guid.NewGuid(),2,5,"opaque-id","rev",false,
+            DateTimeOffset.UtcNow,[new(1,"0")],[]);
+        string? Check(CountSubmission data) => CountValidation.Validate(current,window,data,20);
+        Assert.Null(Check(submission));
+        Assert.Equal("count-conflict",Check(submission with { Revision="stale" }));
+        Assert.Equal("count-conflict",Check(submission with { StageId="changed" }));
+        Assert.Equal("invalid-count-line",Check(submission with { Values=[new(1,"")] }));
+        Assert.Equal("invalid-count-line",Check(submission with { Values=[new(1,"0"),new(1,"0")] }));
+        Assert.Equal("invalid-count-line",Check(submission with { Values=[new(1,"1.23456")] }));
+        var extra = new NewCountValue(Guid.NewGuid(),1,"0003","Soap","Blue",2,3,null,"42.25");
+        Assert.Equal("duplicate-count-line",Check(submission with { Additions=[extra] }));
+        Assert.Null(Check(submission with { Additions=[extra with { UnitId=4 }] }));
+        Assert.Equal("count-incomplete",Check(submission with { Values=[],Additions=[extra] }));
+        Assert.Equal("invalid-addition",Check(submission with { Additions=[extra with { UnitId=33 }] }));
+    }
+
+    [Fact]
+    public void SnapshotCodeMatchesTheEntirePreparedIdentity()
+    {
+        var line = new BlindLine(1,"NOT-A-BARCODE","Soap","Blue","Box","Good","2028-01-01",2,3);
+        var inventory = line with { Id=9, Code="000042" };
+        var mapped = ManagerInventoryReader.MapCodes([line,line with { UnitId=33 }],
+            [inventory,inventory with { Id=11, Code="0043" },inventory with { Description="Red",Code="other" },
+             inventory with { ConditionId=4,Code="wrong" },inventory with { Expiry=null,Code="unknown" }]);
+        Assert.Null(mapped[0].Code);
+        Assert.Equal(new[]{"000042","0043"},mapped[0].Codes);
+        Assert.Empty(mapped[1].Codes!);
+        Assert.Equal("000042",ManagerInventoryReader.MapCodes([line],[inventory]).Single().Code);
+    }
+}

@@ -27,7 +27,7 @@ data class DashboardSync(
             val totals = graph.database().outbox().stageCounts(scope.applicationId, scope.accountId)
             fun count(stage: TransactionStage) = totals.firstOrNull { it.stage == stage }?.total ?: 0
             val issues = count(TransactionStage.CONFLICT) + count(TransactionStage.REJECTED)
-            val pending = totals.sumOf { it.total } - count(TransactionStage.POSTED) - issues
+            val pending = totals.sumOf { it.total } - count(TransactionStage.POSTED) - count(TransactionStage.ACCEPTED) - issues
             val connected = session.transport != null
             val work = if (connected) WorkManager.getInstance(context)
                 .getWorkInfosForUniqueWork("ffp-outbox").get() else emptyList()
@@ -45,7 +45,7 @@ data class DashboardSync(
                 append("Last successful check: " + if (last == 0L) "Unavailable" else Date(last).toString())
             }
             DashboardSync(details, pending, issues > 0 || retrying, running,
-                connected && last > 0 && count(TransactionStage.POSTED) > 0 && pending == 0 && issues == 0,
+                connected && last > 0 && (count(TransactionStage.POSTED) + count(TransactionStage.ACCEPTED)) > 0 && pending == 0 && issues == 0,
                 if (!connected) null else ({
                     if (graph.sessions().activeSession() === session) OutboxScheduler(context).requestSync()
                 }))

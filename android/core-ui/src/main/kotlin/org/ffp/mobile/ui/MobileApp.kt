@@ -43,6 +43,9 @@ fun MobileApp(profile: MobileProfile, model: MobileViewModel) {
     val endpoint by model.endpoint.collectAsStateWithLifecycle()
     val login by model.login.collectAsStateWithLifecycle()
     val account = login.account
+    if (profile.application == org.ffp.mobile.network.MobileApplication.WAREHOUSE) {
+        androidx.compose.runtime.LaunchedEffect(account,online,endpoint) { model.counts.bind(account) }
+    }
     var countsOpen by remember(account?.accountId) { mutableStateOf(false) }
     val countsAllowed = profile.application == org.ffp.mobile.network.MobileApplication.WAREHOUSE &&
         account != null && !account.mock && account.accountId.isNotBlank() &&

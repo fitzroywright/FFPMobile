@@ -25,6 +25,8 @@ dependencies {
     api(project(":core-auth"))
     api(project(":core-network"))
     implementation(libs.activity)
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
+    implementation("com.google.zxing:core:3.5.4")
     implementation(libs.lifecycle.viewmodel)
     implementation(libs.lifecycle.compose)
     implementation(libs.coroutines)

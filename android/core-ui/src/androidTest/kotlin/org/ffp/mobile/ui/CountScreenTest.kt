@@ -2,7 +2,6 @@ package org.ffp.mobile.ui
 
 import android.graphics.Bitmap
 import androidx.compose.runtime.*
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.test.*
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.test.platform.app.InstrumentationRegistry
@@ -17,15 +16,64 @@ import java.time.Instant
 class CountScreenTest {
     @get:Rule val compose = createComposeRule()
     private fun capture(name: String) {
-        val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
+        compose.waitForIdle()
+        val automation = InstrumentationRegistry.getInstrumentation().uiAutomation
+        automation.waitForIdle(250, 10000)
+        val bitmap = requireNotNull(automation.takeScreenshot())
         File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"fixture-$name.png")
             .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
     }
+    @Test fun exactCodeAndIdentity() {
+        val original = BlindLine(1,"001","Soap","Blue","Box","Good",null,1,2,"0003")
+        val other = original.copy(id = 2,unitId = 3)
+        val lines = listOf(original,other)
+        assertEquals(lines,codeLines(lines,"0003\r\n"))
+        assertTrue(codeLines(lines,"3").isEmpty())
+        assertTrue(codeLines(lines,"001").isEmpty())
+        assertTrue(codeLines(lines,"Soap").isEmpty())
+        assertFalse(original.sameStock(other))
+        assertFalse(original.sameStock(original.copy(expiry="2028-01-01")))
+        assertFalse(original.sameStock(original.copy(conditionId=4)))
+        assertTrue(original.sameStock(original.copy(code="0004")))
+    }
+
+    @Test fun scanAndResolve() {
+        val first = BlindLine(1,null,"Soap","Blue","Box","Good",null,1,2,"0003")
+        val other = first.copy(id=2,unitId=3,unit="Each",codes=listOf("0003","0005"))
+        val extra = first.copy(id=7,code="0004")
+        val sheet = BlindSheet(CountHeader(1,2,"North","001","Test",null,null,2),
+            listOf(first,other),listOf(extra),listOf(CountReference(1,"Box")),listOf(CountReference(2,"Good")),canAdd=true)
+        var opened = 0L
+        val code = mutableStateOf("0003")
+        compose.setContent {
+            androidx.compose.foundation.layout.Row {
+                CountTools(sheet,code.value,true,mapOf(1L to "42"),null,{ opened=it.id },{ _,_->fail() })
+            }
+        }
+        compose.onNodeWithText("Find Code").performClick()
+        compose.onNodeWithText("Select count line").assertExists()
+        capture("matches")
+        compose.onNodeWithText("Count 42",substring=true).performClick()
+        compose.runOnIdle { assertEquals(1L,opened); code.value="0005" }
+        compose.onNodeWithText("Find Code").performClick()
+        compose.runOnIdle { assertEquals(2L,opened); code.value="0004" }
+        compose.onNodeWithText("Find Code").performClick()
+        compose.onNodeWithText("Count").performTextInput("8")
+        capture("add")
+        compose.onNodeWithText("Add").performClick()
+        compose.onNodeWithText("Open Existing Item").assertExists()
+        capture("duplicate")
+        compose.onNodeWithText("Open Existing Item").performClick()
+        compose.runOnIdle { assertEquals(1L,opened); code.value="999" }
+        compose.onNodeWithText("Find Code").performClick()
+        compose.onNodeWithText("Code could not be verified",substring=true).assertExists()
+    }
+
     @Test fun blindDraft() {
         val account = AccountSession("Tester",Instant.now().plusSeconds(600),setOf("stock-counts"),accountId="tester")
         val header = CountHeader(3,2,"North","007","Cycle A",null,"2026-12-01",100)
         val sheet = BlindSheet(header,(1L..100L).map {
-            BlindLine(it,"00" + it,if (it == 1L) "Rice" else "Box $it","Description","kg","Good","2028-04-01")
+            BlindLine(it,"00" + it,if (it == 1L) "Rice" else "Box $it","Description","kg","Good","2028-04-01",code = "00" + it)
         })
         val values = mutableMapOf<Long,String>()
         val source = object: DraftSource {
@@ -55,7 +103,7 @@ class CountScreenTest {
         compose.onNodeWithText("42.75").assertExists()
         compose.onNodeWithText("Offline copy",substring = true).assertExists()
         capture("count")
-        compose.onNodeWithText("Name, description or product number").performTextInput("001")
+        compose.onNodeWithText("Name, description or Code").performTextInput("001")
         compose.waitForIdle()
         compose.mainClock.advanceTimeBy(300)
         compose.onNodeWithText("Rice").assertExists()

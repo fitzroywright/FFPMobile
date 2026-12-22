@@ -60,6 +60,9 @@ interface OutboxDao {
     """)
     suspend fun stageCounts(applicationId: String, accountId: String): List<StageCount>
 
+    @Query("SELECT * FROM outbox WHERE id=:id AND accountId=:owner")
+    fun watchCount(id: String,owner: String): Flow<OutboxEntry?>
+
     @Insert
     suspend fun insert(entry: OutboxEntry)
 

@@ -6,8 +6,17 @@ namespace FFPMobile.FfpManagerBridge;
 public record CountHeader(long Id,long WarehouseId,string Warehouse,string Number,string Name,string? Description,
     string? Date,int Lines,bool DemoData = false);
 public record BlindLine(long Id,string? ProductNo,string Name,string? Description,string? Unit,
-    string? Condition,string? Expiry);
-public record BlindSheet(CountHeader Header,IReadOnlyList<BlindLine> Items);
+    string? Condition,string? Expiry,long? UnitId = null,long? ConditionId = null,
+    string? Code = null,string[]? Codes = null)
+{
+    public CountIdentity Identity() => new(Name,Description ?? "",UnitId,ConditionId,Expiry);
+}
+public sealed record CountIdentity(string Name,string Description,long? UnitId,long? ConditionId,string? Expiry);
+public record CountReference(long Id,string Name);
+public record BlindSheet(CountHeader Header,IReadOnlyList<BlindLine> Items,
+    IReadOnlyList<BlindLine>? Catalogue = null,IReadOnlyList<CountReference>? Units = null,
+    IReadOnlyList<CountReference>? Conditions = null,string? Revision = null,string? StageId = null,
+    bool CanSubmit = false,bool? RequireComplete = null,bool CanAdd = false);
 public interface ICountSheetReader
 {
     Task<IReadOnlyList<CountHeader>> ListSheetsAsync(IReadOnlyList<long> ids,CancellationToken ct);
@@ -62,20 +71,69 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
             header = Header(rows);
         }
         cmd.CommandText = """
-            SELECT l.ID,l.ProductNo,l.Name,l.Description,u.Name,c.Name,CONVERT(char(10),l.ExpiryDate,23)
+            SELECT l.ID,l.ProductNo,l.Name,l.Description,u.Name,c.Name,CONVERT(char(10),l.ExpiryDate,23),
+                   l.UnitOfMeasureID,l.ConditionTypeID,l.OptimisticLockField
             FROM CountSheetItems l
             LEFT JOIN UnitsOfMeasure u ON l.UnitOfMeasureID=u.ID
             LEFT JOIN ConditionTypes c ON l.ConditionTypeID=c.ID
             WHERE l.CountSheetID=@sheet AND l.GCRecord IS NULL ORDER BY l.Name,l.ID
             """;
         List<BlindLine> items = [];
+        List<int?> versions = [];
+        static long? Key(SqlDataReader r,int n) => r.IsDBNull(n) ? null : Convert.ToInt64(r[n]);
         await using (var rows = await cmd.ExecuteReaderAsync(ct))
         {
             while (await rows.ReadAsync(ct))
+            {
+                versions.Add(rows.IsDBNull(9) ? null : Convert.ToInt32(rows[9]));
                 items.Add(new(Convert.ToInt64(rows[0]),Text(rows,1),Text(rows,2) ?? "",Text(rows,3),
-                    Text(rows,4),Text(rows,5),Text(rows,6)));
+                    Text(rows,4),Text(rows,5),Text(rows,6),Key(rows,7),Key(rows,8)));
+            }
         }
+        // Same scope and identity as StockCount.GetInventorySnapshotView. Code is
+        // never inferred from ProductNo. One snapshot line can have several codes.
+        cmd.CommandText = """
+            SELECT i.ID,i.Code,i.Name,i.Description,u.Name,c.Name,CONVERT(char(10),i.ExpiryDate,23),
+                   i.UnitOfMeasureID,i.ConditionTypeID
+            FROM Inventory i JOIN CountSheets s ON s.ID=@sheet AND i.WarehouseID=s.WarehouseID
+            LEFT JOIN UnitsOfMeasure u ON u.ID=i.UnitOfMeasureID
+            LEFT JOIN ConditionTypes c ON c.ID=i.ConditionTypeID
+            WHERE i.GCRecord IS NULL AND i.IsActive=1 AND s.WarehouseID=@warehouse
+              AND (s.CycleCodeID IS NULL OR i.CycleCodeID=s.CycleCodeID)
+            ORDER BY i.ID
+            """;
+        List<BlindLine> catalogue = [];
+        await using (var rows = await cmd.ExecuteReaderAsync(ct))
+        {
+            while (await rows.ReadAsync(ct))
+                catalogue.Add(new(Convert.ToInt64(rows[0]),null,Text(rows,2) ?? "Name Missing",
+                    Text(rows,3) ?? "Description Missing",Text(rows,4),Text(rows,5),Text(rows,6),
+                    Key(rows,7),Key(rows,8),Text(rows,1)));
+        }
+        async Task<List<CountReference>> References(string sql)
+        {
+            cmd.CommandText = sql;
+            List<CountReference> result = [];
+            await using var rows = await cmd.ExecuteReaderAsync(ct);
+            while (await rows.ReadAsync(ct)) result.Add(new(Convert.ToInt64(rows[0]),rows.GetString(1)));
+            return result;
+        }
+        var units = await References("SELECT ID,Name FROM UnitsOfMeasure WHERE Name IS NOT NULL ORDER BY Name,ID");
+        var conditions = await References("SELECT ID,Name FROM ConditionTypes WHERE Name IS NOT NULL ORDER BY Name,ID");
         await tx.CommitAsync(ct);
-        return new(header,items);
+        var revision = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { header, items, versions })));
+        return new(header,MapCodes(items,catalogue),catalogue,units,conditions,revision);
+    }
+
+    public static BlindLine[] MapCodes(IEnumerable<BlindLine> lines,IEnumerable<BlindLine> inventory)
+    {
+        var codes = inventory.Where(x => !string.IsNullOrWhiteSpace(x.Code))
+            .GroupBy(x => x.Identity()).ToDictionary(g => g.Key,
+                g => g.Select(x => x.Code!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
+        return lines.Select(line => {
+            var matches = codes.GetValueOrDefault(line.Identity()) ?? [];
+            return line with { Code = matches.Length == 1 ? matches[0] : null, Codes = matches };
+        }).ToArray();
     }
 }

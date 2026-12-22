@@ -1,8 +1,8 @@
-# Warehouse stock count drafts
+# Warehouse stock count
 
 ## Scope
 
-The current increment reads unposted sheets and saves physical counts on this device. No server write, queue, stage selection, posting or inventory adjustment is available. Save Progress closes a saved local draft. A local draft is not an accepted count.
+The deployed capability requires an authorized reader. Counting, scanning and permitted additions save encrypted local drafts. Submission requires an approved FFP Manager processing provider. None is registered by default. No production counts can be submitted in this build.
 
 ## Configuration
 
@@ -27,10 +27,31 @@ Both calls require the signed enrolled Warehouse installation and a current bear
 * GET /api/warehouses/stock-counts returns unposted, nondeleted headers with id, warehouseId, warehouse, number, name, description, date, lines and demoData.
 * GET /api/warehouses/{warehouse}/stock-counts/{sheet} returns header and items. Each item has id, productNo, name, description, unit, condition and expiry. Absent reference values remain null. Only the selected sheet is downloaded.
 
-Run app-warehouse from Android Studio. Sign in online with AD, open Stock Count, choose an authorized warehouse and open a sheet before going offline. Search by product number, name or description. Expand a line for more information. Enter a nonnegative decimal up to the SQL money maximum with at most four decimal places. Blank means uncounted. A saved 0 means counted. Wait for Saved on device. Reopen with the same account. Refresh detects changes in visible sheet content and retains the prior draft on conflict. This comparison cannot establish count stage or replace a server revision.
+## Using Warehouse
 
-## Integration evidence and unresolved requirements
+Follow INVENTORY.md to run the API and configure the HTTPS origin. Run app-warehouse in Android Studio. Sign in online with AD and open Stock Count. Search or filter the authorized headers. Download each required sheet while connected. The detail response includes a blind snapshot, revision, Code mappings and authorized reference data. The active window, if supplied, also specifies stageId and completeness policy.
 
-FFP.Module/DataOperations/StockCount.cs initializes FirstCount, SecondCount and FinalCount from OnHand in snapshot preparation. GetKeyFromItem uses name, description, UOM ID, condition ID and expiry. PostCountSheet consumes FinalCount and can change stock. The mobile bridge never invokes posting. The legacy ManagerServices InventoryData import maps quantities by import order and matches name and UOM. It does not establish a safe mobile stage, serial or duplicate policy.
+Use Find Code for an exact string, a keyboard scanner with Enter or Scan for a single camera capture. Keep leading zeros. Choose between matching lines by description, unit, condition and expiry. The downloaded warehouse catalogue supports offline lookup. Reopen online to refresh it. A missing mapping does not prove that a product does not exist. Add Item requires an explicit grant and a catalogue entry. Choose valid reference IDs. A duplicate offers Open Existing Item or Cancel. No master records are created.
 
-Current CountSheetItems has no container or serial column. ProductNo is sparse. Do not assume it is a barcode. Obtain the authoritative barcode relation, stage and recount policy, authorized write contract, XAF audit path, concurrency and durable submission receipt before enabling additions or submissions. No stock counts have been written to FFP during these tests.
+Count accepts 0 through 922337203685477.5807 with at most four decimal places. Blank is uncounted. Save Progress closes the local draft. Reopen under the same account and origin. Room migration 1 to 2 preserves existing downloads and quantities. A staged draft is partitioned by window and revision. Retain conflicting data for review. Never clear application storage as a recovery procedure.
+
+## Processing contract and release gate
+
+The signed version 1 JSON submission resource is /api/warehouses/{warehouse}/stock-counts/{sheet}/submissions. POST supplies submissionId, warehouseId, sheetId, stageId, revision, demoData, timestamp, existing line quantities and additions with client IDs. GET /{id} relative to that resource returns a processing receipt. Employee and installation come from authenticated context. Defaults for StockCount:MaxLines and StockCount:MaxBytes are 20000 and 4194304. Limits apply to submission only.
+
+Submit for Processing requires an authorized open window and an explicit completeness decision. Confirmation queues a snapshot in the encrypted outbox. Online synchronization checks for a matching receipt before retrying. After restart, renew the online session for the same account. A conflict or rejection retains the draft. A pending transaction is never proof of acceptance. Missing ICountProcessing returns 503. Tests inject a fixture only.
+
+## FFP Manager decision required before writes
+
+FFP.Module/DataOperations/StockCount.cs initializes all three quantities from OnHand in DEBUG preparation. The legacy InventoryData import uses file order and matches only name and unit. Neither establishes an active stage. PostCountSheet consumes FinalCount and can adjust balances. The Bridge never calls it.
+
+Prepared lines lack a dependable Code in the sampled FFP data. The reader maps Inventory.Code using the preparation grouping of warehouse, name, description, unit ID, condition ID and expiry. Preserve multiple codes for a group. ProductNo and serial numbers are not barcode substitutes. CountSheetItems does not identify a container or serial. No evidence supports assigning a unique inventory row to an ambiguous group.
+
+Proposed test-only extension, pending business approval
+
+1. An authorized FFP Manager supervisor explicitly opens First, Second or Final for a sheet with a unique window identifier and revision. Never infer a stage from balances. Decide whether to require all lines and whether corrections require a new window.
+2. Implement ICountProcessing using a secured Manager operation. Within one transaction lock and recheck the unposted sheet, permissions, active window, line identities, references and revision. Reject stale or conflicting snapshots. Write only the authorized count field and approved new lines. Skip omitted quantities.
+3. Persist audit, submission ID, actor, device, payload fingerprint, stage, revision, timestamp and new line ID mappings atomically. Return the original receipt for an identical retry and reject changed content under a reused ID. Keep the inventory SQL reader read-only.
+4. Before rollout test concurrent requests, rollback, response loss, replay, stage changes and prior quantity preservation against a designated isolated sheet. Reconcile Android receipts with Manager and verify unchanged balances. Test physical camera and keyboard scanners separately.
+
+No Manager schema changes or stock writes were performed for this increment.

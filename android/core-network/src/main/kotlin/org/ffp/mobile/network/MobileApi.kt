@@ -38,6 +38,16 @@ class DeviceRegistration(val name: String, val application: String, val publicKe
 class DeviceStatus(val id: String, val application: String, val status: Int)
 
 interface MobileApi {
+    @POST("api/warehouses/{warehouse}/stock-counts/{sheet}/submissions")
+    suspend fun submitCount(@Header("Authorization") bearer: String,
+        @retrofit2.http.Path("warehouse") warehouse: Long,@retrofit2.http.Path("sheet") sheet: Long,
+        @Body submission: CountSubmission): CountReceipt
+
+    @GET("api/warehouses/{warehouse}/stock-counts/{sheet}/submissions/{id}")
+    suspend fun countReceipt(@Header("Authorization") bearer: String,
+        @retrofit2.http.Path("warehouse") warehouse: Long,@retrofit2.http.Path("sheet") sheet: Long,
+        @retrofit2.http.Path("id") id: String): CountReceipt
+
     @GET("api/warehouses/stock-counts")
     suspend fun countSheets(@Header("Authorization") bearer: String): List<CountHeader>
 

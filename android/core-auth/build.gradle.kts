@@ -22,6 +22,7 @@ dependencies {
     debugImplementation(libs.okhttp)
     implementation(project(":core-network"))
     implementation(project(":core-database"))
+    implementation(project(":core-sync"))
     implementation(project(":core-security"))
     implementation(libs.retrofit)
     implementation(libs.retrofit.gson)

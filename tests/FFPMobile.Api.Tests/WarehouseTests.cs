@@ -224,9 +224,9 @@ public sealed class WarehouseTests
             key.SignData(data, HashAlgorithmName.SHA256, DSASignatureFormat.Rfc3279DerSequence);
         public void Dispose() => key.Dispose();
 
-        public HttpRequestMessage SignedGet(string path, string token, HttpRequestMessage? original = null)
+        public HttpRequestMessage SignedGet(string path, string token, HttpRequestMessage? original = null, string method="GET")
         {
-            var request = new HttpRequestMessage(HttpMethod.Get, path);
+            var request = new HttpRequestMessage(new HttpMethod(method), path);
             request.Headers.Authorization = new("Bearer", token);
             string nonce = Guid.NewGuid().ToString("N");
             string time = DateTimeOffset.UtcNow.ToUnixTimeSeconds().ToString();
@@ -240,7 +240,7 @@ public sealed class WarehouseTests
             request.Headers.Add(Protocol.NonceHeader, nonce);
             request.Headers.Add(Protocol.TimeHeader, time);
             request.Headers.Add(Protocol.SignatureHeader,
-                Convert.ToBase64String(Sign(Protocol.SigningInput("GET", path, Id, nonce, time, token))));
+                Convert.ToBase64String(Sign(Protocol.SigningInput(method, path, Id, nonce, time, token))));
             return request;
         }
     }
@@ -393,6 +393,54 @@ public sealed class WarehouseTests
         Assert.Equal(HttpStatusCode.Forbidden,(await Get("stock-counts")).StatusCode);
     }
 
+    private sealed class TestCountOperation : ICountProcessing
+    {
+        public int Applied;
+        public string Revision = "r1";
+        private CountReceipt? receipt;
+        public Task<CountWindow?> WindowAsync(CountActor actor,BlindSheet sheet,CancellationToken ct) =>
+            Task.FromResult<CountWindow?>(new("window",Revision,true,false));
+        public Task<CountReceipt?> ReceiptAsync(CountActor actor,long warehouse,long sheet,Guid id,CancellationToken ct) =>
+            Task.FromResult(receipt?.SubmissionId == id ? receipt : null);
+        public Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission snapshot,CancellationToken ct)
+        {
+            Assert.NotEmpty(actor.Installation);
+            Assert.NotEmpty(actor.Employee.AccountId);
+            Applied++;
+            receipt = new(snapshot.SubmissionId,snapshot.WarehouseId,snapshot.SheetId,snapshot.StageId,
+                snapshot.Revision,DateTimeOffset.UtcNow,[]);
+            return Task.FromResult(receipt);
+        }
+    }
+
+    [Fact]
+    public async Task Signed_submission_revalidates_and_replays_receipt_before_checking_next_window()
+    {
+        var operation = new TestCountOperation();
+        await using var host = await Host.StartAsync(processing:operation);
+        using var tablet = await host.ApproveAsync();
+        var session = await tablet.Api.LoginAsync(Origin,"alice",Password);
+        const string path="/api/warehouses/1/stock-counts/7/submissions";
+        var payload=new CountSubmission(1,Guid.NewGuid(),1,7,"window","r1",false,
+            DateTimeOffset.UtcNow,[new(8,"0")],[]);
+        async Task<HttpResponseMessage> Send(CountSubmission data)
+        {
+            using var req=tablet.SignedGet(path,session.AccessToken,method:"POST");
+            req.Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(data),
+                System.Text.Encoding.UTF8,"application/json");
+            _=req.Content.Headers.ContentLength;
+            return await host.Http.SendAsync(req);
+        }
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,(await Send(payload with { Values=[new(8,"-1")] })).StatusCode);
+        Assert.Equal(HttpStatusCode.OK,(await Send(payload)).StatusCode);
+        operation.Revision="r2";
+        Assert.Equal(HttpStatusCode.OK,(await Send(payload)).StatusCode);
+        Assert.Equal(HttpStatusCode.Conflict,(await Send(payload with { SubmissionId=Guid.NewGuid() })).StatusCode);
+        Assert.Equal(1,operation.Applied);
+        host.Permissions.Modules=[WarehouseModules.InventoryReports];
+        Assert.Equal(HttpStatusCode.Forbidden,(await Send(payload)).StatusCode);
+    }
+
     private sealed class Permissions : IWarehousePermissionSource
     {
         public Task<IReadOnlyList<long>> CountDraftWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
@@ -416,7 +464,7 @@ public sealed class WarehouseTests
         public Permissions Permissions => (Permissions)app.Services.GetRequiredService<IWarehousePermissionSource>();
 
         public static async Task<Host> StartAsync(bool allowAdministratorAsEmployee = false,
-            string? application = null, string? applicationModule = null, string? additionalAdministratorApplication = null, bool demoData = false)
+            string? application = null, string? applicationModule = null, string? additionalAdministratorApplication = null, bool demoData = false, ICountProcessing? processing = null)
         {
             var builder = WebApplication.CreateBuilder();
             builder.WebHost.UseTestServer();
@@ -441,6 +489,7 @@ public sealed class WarehouseTests
             builder.Services.AddSingleton<MobileSessions>();
             builder.Services.AddSingleton<IWarehousePermissionSource, Permissions>();
             builder.Services.AddSingleton<IInventoryReader>(new FixtureInventory());
+            if (processing != null) builder.Services.AddSingleton<ICountProcessing>(processing);
             if (application is not null && applicationModule is not null)
                 builder.Services.AddKeyedSingleton<IWarehousePermissionSource>(application, new Permissions { Modules = [applicationModule] });
             var app = builder.Build();

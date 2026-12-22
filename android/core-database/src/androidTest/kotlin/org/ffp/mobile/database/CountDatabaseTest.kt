@@ -15,6 +15,7 @@ class CountDatabaseTest {
         try {
             db.counts().store(Download(owner,1,2,"test".toByteArray()))
             db.counts().save(PhysicalCount(owner,1,2,3,"0"))
+            db.counts().add(CountAddition(owner,1,2,-1,"new".toByteArray()),PhysicalCount(owner,1,2,-1,"2"))
             db.counts().save(PhysicalCount(owner,1,2,4,"123456789012345.6789"))
         } finally { db.close() }
         val reopened = CountDatabase.open(context,vault)
@@ -24,6 +25,10 @@ class CountDatabaseTest {
             assertNull(dao.load("other",1,2))
             assertTrue(dao.counts("other",1,2).isEmpty())
             assertTrue(dao.counts(owner,2,2).isEmpty())
+            assertEquals("new",dao.additions(owner,1,2).single().decodeToString())
+            assertEquals(1,dao.progress(owner).single().added)
+            assertTrue(dao.additions("other",1,2).isEmpty())
+            dao.clear(owner,1,2,-1)
             assertEquals(setOf("0","123456789012345.6789"),dao.counts(owner,1,2).map { it.quantity }.toSet())
             dao.clear(owner,1,2,3)
             assertEquals(4L,dao.counts(owner,1,2).single().line)

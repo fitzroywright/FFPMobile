@@ -52,7 +52,8 @@ public static partial class WarehouseEndpoints
                 if (ids.Count == 0 || (http.Request.RouteValues.TryGetValue("warehouse", out var value) &&
                     (!long.TryParse(value?.ToString(), out long id) || !ids.Contains(id)))) return Denied();
                 phase = "database";
-                http.Items[typeof(InventoryQuery)] = new Scope(ids, services.GetRequiredService<IInventoryReader>(),ct);
+                http.Items[typeof(InventoryQuery)] = new Scope(ids, services.GetRequiredService<IInventoryReader>(),ct,
+                    new CountActor(employee,access.Device.Details.Id));
                 return await next(ctx);
             }
             catch (OperationCanceledException) when (http.RequestAborted.IsCancellationRequested) { throw; }
@@ -73,6 +74,7 @@ public static partial class WarehouseEndpoints
                 return Error(403,"inventory-access-denied");
             }
         });
+        MapCountProcessing(group,app.Configuration);
         group.MapGet("/stock-counts", async (HttpContext http) =>
         {
             var scope = Current(http);
@@ -86,8 +88,17 @@ public static partial class WarehouseEndpoints
             var scope = Current(http);
             if (scope.Reader is not ICountSheetReader reader) return Error(503,"counts-unavailable");
             var result = await reader.OpenSheetAsync(warehouse,sheet,scope.Token);
-            return result == null ? Error(404,"sheet-unavailable") : Results.Ok(result with {
-                Header = result.Header with { DemoData = DemoData(http) } });
+            if (result == null) return Error(404,"sheet-unavailable");
+            result = result with { Header = result.Header with { DemoData = DemoData(http) } };
+            var source = http.RequestServices.GetRequiredService<IWarehousePermissionSource>();
+            var canAdd = (await source.CountAdditionWarehousesAsync(scope.Actor.Employee,scope.Token)).Contains(warehouse);
+            var processor = http.RequestServices.GetService<ICountProcessing>();
+            var window = processor == null ? null : await processor.WindowAsync(scope.Actor,result,scope.Token);
+            return Results.Ok(result with {
+                Catalogue = canAdd ? result.Catalogue : null, Units = canAdd ? result.Units : null,
+                Conditions = canAdd ? result.Conditions : null,
+                CanAdd = canAdd && (window?.CanAdd ?? true), CanSubmit = window != null, RequireComplete = window?.RequireComplete,
+                StageId = window?.StageId, Revision = window?.Revision ?? result.Revision });
         }).WithMetadata(new CountDraft()).Produces<BlindSheet>();
         group.MapGet("", async (HttpContext http) =>
         {
@@ -114,7 +125,7 @@ public static partial class WarehouseEndpoints
     }
 
     private sealed record CountDraft;
-    private record Scope(IReadOnlyList<long> Ids,IInventoryReader Reader,CancellationToken Token);
+    private record Scope(IReadOnlyList<long> Ids,IInventoryReader Reader,CancellationToken Token,CountActor Actor);
     private static Scope Current(HttpContext http) => (Scope)http.Items[typeof(InventoryQuery)]!;
 
     private static async Task<IResult> Read(HttpContext http, InventoryQuery query)
