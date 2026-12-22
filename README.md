@@ -1,6 +1,6 @@
 # FFP Mobile
 
-Three native Android applications share Kotlin, Jetpack Compose and a common HTTPS API configuration. Their default integration target is `https://mobile.ffpja.org/`. See [Kratos commissioning and rollback](docs/KRATOS-WAREHOUSE.md) for prerequisites.
+Three native Android applications share Kotlin, Jetpack Compose and a common HTTPS API configuration. Their default integration target is `https://mobile-api.ffpja.org/`. See [Kratos commissioning and rollback](docs/KRATOS-WAREHOUSE.md) for prerequisites.
 
 | App | Android package |
 | --- | --- |

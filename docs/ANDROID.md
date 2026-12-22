@@ -32,7 +32,7 @@ In Android Studio, set the desired module to `debug` in **Build Variants** and u
 
 ## Private API endpoint
 
-The shared DeviceSettings origin for all three apps is `https://mobile.ffpja.org/` in both debug and release. Verify the [Kratos commissioning checklist](KRATOS-WAREHOUSE.md) before integration. Saved explicit overrides are preserved. Clear the override to return to the shared default. Each device installation uses its own Keystore identity.
+The shared DeviceSettings origin for all three apps is `https://mobile-api.ffpja.org/` in both debug and release. Verify the [Kratos commissioning checklist](KRATOS-WAREHOUSE.md) before integration. Saved explicit overrides are preserved. Clear the override to return to the shared default. Each device installation uses its own Keystore identity.
 
 For isolated local integration only, set `https://localhost:7241/` explicitly in the debug app and configure ADB reverse with a matching helper certificate. Active Kratos work never uses this trust anchor.
 

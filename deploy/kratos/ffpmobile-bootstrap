@@ -5,7 +5,7 @@ cd "$(dirname "$(realpath "$0")")"
 [[ $EUID == 0 ]] || { echo 'Run as a Kratos administrator' >&2; exit 1; }
 svc=aegis-ffpmobile-services
 private=/etc/aegis/ffpmobile
-site=mobile.ffpja.org.conf
+site=mobile-api.ffpja.org.bridge.conf
 case "${1:-}" in
 prepare)
     dotnet --list-runtimes | grep -q '^Microsoft.AspNetCore.App 11\.'
@@ -31,11 +31,12 @@ prepare)
 enable-approved-proxy)
     shift
     [[ $# -gt 0 ]] || { echo "Provide approved internal/VPN networks"; exit 2; }
+    test ! -L /etc/nginx/sites-enabled/mobile-api.ffpja.org.conf
     test ! -e "/etc/nginx/sites-available/$site"
     test ! -L "/etc/nginx/sites-enabled/$site"
     test ! -e /etc/nginx/snippets/ffpmobile-allow.conf
     /usr/local/sbin/ffpmobile-validate
-    openssl x509 -in /etc/ssl/ffpja.org/adminCertificates.fullchain -noout -checkhost mobile.ffpja.org |
+    openssl x509 -in /etc/ssl/ffpja.org/adminCertificates.fullchain -noout -checkhost mobile-api.ffpja.org |
         grep -q 'does match'
     rules=$(python3 - "$@" <<'PY'
 import ipaddress,sys

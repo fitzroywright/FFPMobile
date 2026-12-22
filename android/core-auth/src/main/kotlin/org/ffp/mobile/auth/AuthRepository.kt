@@ -19,7 +19,7 @@ import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
-internal const val KRATOS_ENDPOINT = "https://mobile.ffpja.org/"
+internal const val KRATOS_ENDPOINT = "https://mobile-api.ffpja.org/"
 
 @Singleton
 class DeviceSettings @Inject constructor(@ApplicationContext context: Context) {

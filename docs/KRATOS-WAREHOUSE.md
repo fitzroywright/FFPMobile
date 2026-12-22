@@ -1,6 +1,6 @@
 # FFP Mobile on Kratos
 
-The standard integration origin for Warehouse Operations, Field Officer and Security Post is `https://mobile.ffpja.org/`. Both Android build variants use the same default. A saved explicit HTTPS override wins. Clear the override in Device Settings to return to Kratos. Do not uninstall the apps to switch environments. Do not distribute a release until the service and dependency checks below pass.
+The standard integration origin for Warehouse Operations, Field Officer and Security Post is `https://mobile-api.ffpja.org/`. Both Android build variants use the same default. A saved explicit HTTPS override wins. Clear the override in Device Settings to return to Kratos. Do not uninstall the apps to switch environments. Do not distribute a release until the service and dependency checks below pass.
 
 ## Release order
 
@@ -15,7 +15,7 @@ Local developer services are opt-in. Select the isolated HTTPS origin explicitly
 
 Kratos runs Debian 13 x86-64 with nginx, systemd and ASP.NET Core 11. Reserve 127.0.0.1:5197 for this service. Keep the separate Request Portal FFP Manager bridge and its SQL identity untouched. The mobile service is aegis-ffpmobile-services, with an unprivileged system identity of the same name. Releases are under /opt/aegis-ffpmobile-services/releases and current is an atomic symlink. Device and Common.Security stores survive releases under /var/lib/aegis-ffpmobile-services. Use protected backups for both. Existing sessions expire on restart.
 
-Provision private A record mobile.ffpja.org on the internal ffpja.org zone pointing to 10.10.0.207 after approval. Use the existing trusted wildcard certificate files in /etc/ssl/ffpja.org. Confirm the certificate owner's automated renewal job actually replaces adminCertificates.fullchain and adminCertificates.key and performs a validated nginx reload. A running Certbot timer alone is insufficient evidence. Verify the served leaf and expiry with openssl after renewal. The probe fails within 14 days of expiry.
+Verify that the internal mobile-api.ffpja.org alias resolves to Kratos (10.10.0.207). Public DNS also resolves, so keep the private allowlist in place. Use the existing trusted wildcard certificate files in /etc/ssl/ffpja.org. Confirm the certificate owner's automated renewal job actually replaces adminCertificates.fullchain and adminCertificates.key and performs a validated nginx reload. A running Certbot timer alone is insufficient evidence. Verify the served leaf and expiry with openssl after renewal. The probe fails within 14 days of expiry.
 
 The new SNI host uses the existing wildcard listeners. The generated ACL accepts loopback and only the explicitly approved LAN and VPN networks. Administration and version metadata are loopback-only. Validate both IP families and trusted source addresses after any upstream proxy or NAT. Do not create a public record or permit direct Internet ingress. Confirm the external firewall blocks unauthorized ingress. No AD, database or backend ports should be forwarded.
 

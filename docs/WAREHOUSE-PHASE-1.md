@@ -20,7 +20,7 @@ dotnet ..\..\artifacts\bin\FFPMobile.Api\debug\FFPMobile.Api.dll --urls https://
 Pop-Location
 ```
 
-For organizational sign-in, set `$env:FFPMOBILE_CONFIG_FILE` to the absolute path of a protected, commissioned JSON configuration before starting the API. The file controls exact LDAPS hosts and search base, XAF bindings, and the approved secret provider. Release tablet builds use `https://mobile.ffpja.org/`. Debug builds allow an HTTPS origin under **Device Settings**. Local emulator testing requires a reachable hostname and a certificate whose SAN and trusted chain match that hostname. The Windows localhost developer certificate alone is insufficient for Android emulator connections.
+For organizational sign-in, set `$env:FFPMOBILE_CONFIG_FILE` to the absolute path of a protected, commissioned JSON configuration before starting the API. The file controls exact LDAPS hosts and search base, XAF bindings, and the approved secret provider. Release tablet builds use `https://mobile-api.ffpja.org/`. Debug builds allow an HTTPS origin under **Device Settings**. Local emulator testing requires a reachable hostname and a certificate whose SAN and trusted chain match that hostname. The Windows localhost developer certificate alone is insufficient for Android emulator connections.
 
 To build the previous MAUI client, use the linked repository snapshot. Build and launch Warehouse from a separate Windows PowerShell window after starting an Android tablet emulator. If more than one device is online, replace `emulator-5554` with the intended serial shown by ADB.
 
@@ -55,8 +55,8 @@ dotnet run --project .\Common.Security.Tools -- import --provider sqlite --appli
 Use the admin commands below from the approved management network. curl prompts for the password when no password appears in `--user`. The list returns up to 100 devices. Supply the final returned ID as `?after=ID` to request the next page. The PUT route accepts `Approved`, `Suspended` and `Revoked`.
 
 ```powershell
-curl.exe --fail-with-body --user $adminSamAccountName https://mobile.ffpja.org/api/admin/devices
-curl.exe --fail-with-body --user $adminSamAccountName -X PUT "https://mobile.ffpja.org/api/admin/devices/$installationId/status/Approved"
+curl.exe --fail-with-body --user $adminSamAccountName https://mobile-api.ffpja.org/api/admin/devices
+curl.exe --fail-with-body --user $adminSamAccountName -X PUT "https://mobile-api.ffpja.org/api/admin/devices/$installationId/status/Approved"
 ```
 
 ## FFP Manager permission commissioning
