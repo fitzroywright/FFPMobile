@@ -21,12 +21,21 @@ class InventoryScreenTest {
     private val account = AccountSession("Test",Instant.now().plusSeconds(600),
         setOf("inventory-reports"), accountId = "test")
     private val row = InventoryRow(8,"F-7","Fixture rice","kg","Good","2030-02-12",
-        BigDecimal("12345.750"),BigDecimal("1200"),BigDecimal("11145.75"),1,2,"Sample box","S-100",null,category = "Food",subCategory = "Grains")
+        BigDecimal("12345.750"),BigDecimal("1200"),BigDecimal("11145.75"),1,2,"Sample box","S-100",null,category = "Food",subCategory = "Grains",location = "A-01")
     private val options = listOf(WarehouseOption(1,"A","Test warehouse"),WarehouseOption(2,"B","Second"))
     private fun capture(name: String) {
         val bitmap = compose.onRoot().captureToImage().asAndroidBitmap()
         File(InstrumentationRegistry.getInstrumentation().targetContext.cacheDir,"fixture-$name.png")
             .outputStream().use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) }
+    }
+
+    @Test fun inventoryColumnOrderAndLocation() {
+        assertEquals(listOf("Warehouse","Category","SubCategory","Name","Description","Unit Of Measure",
+            "Purpose","Condition","Location","Lot No","Date Received","Date Expired","On Hand","Pending",
+            "Available","Item code","Container No"),StockColumn.entries.map { it.label })
+        assertEquals("—",StockColumn.Location.value(row.copy(location = null),""))
+        assertEquals("Multiple",StockColumn.Location.value(row.copy(location = null,multipleLocations = true),""))
+        assertEquals("A-01",StockColumn.Location.value(row,""))
     }
 
     @Test fun inventorySelectionNavigationOfflineAndRefresh() {
@@ -52,16 +61,18 @@ class InventoryScreenTest {
         loaded.complete(Unit)
         compose.waitUntil(10000) { compose.onAllNodesWithText("Fixture rice").fetchSemanticsNodes().isNotEmpty() }
         compose.onNodeWithText("12,345.75").assertExists()
-        listOf("Name","Unit of Measure","OnHand","Pending","Available").forEach { compose.onNodeWithText(it).assertExists() }
+        listOf("Name","Unit Of Measure","On Hand","Pending","Available").forEach { compose.onNodeWithText(it).assertExists() }
         compose.onNodeWithText("Purpose").assertDoesNotExist()
         compose.onNodeWithText("inventory balance",substring = true).assertDoesNotExist()
         capture("inventory")
         compose.onNodeWithText("Columns").performClick()
         compose.onNodeWithText("Category").performScrollTo().performClick()
         compose.onNodeWithText("SubCategory").performScrollTo().performClick()
+        compose.onNodeWithText("Location").performScrollTo().performClick()
         compose.onNodeWithText("Apply").performClick()
         compose.onNodeWithText("Food").assertExists()
         compose.onNodeWithText("Grains").assertExists()
+        compose.onNodeWithText("A-01").assertExists()
         capture("categories")
         compose.onNodeWithText("Columns").performClick()
         compose.onNodeWithText("Purpose").performScrollTo().performClick()
@@ -84,6 +95,7 @@ class InventoryScreenTest {
         compose.onNodeWithText("Pending 1,200 · Available 11,145.75").assertExists()
         compose.onNodeWithText("Category: Food").assertExists()
         compose.onNodeWithText("SubCategory: Grains").assertExists()
+        compose.onNodeWithText("Location: A-01").assertExists()
         capture("detail")
         compose.runOnIdle { online.value = false }
         compose.onNodeWithText("Cached",substring = true).assertExists()

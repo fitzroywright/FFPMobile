@@ -8,7 +8,7 @@ public record InventoryRow(long Id, string? Code, string Name, string Unit, stri
     DateTime? Expiry, decimal OnHand, decimal? OnOrder, decimal? Available, int Lines,
     long? ContainerId = null, string? Container = null, string? Serial = null, string? Description = null,
     string? Purpose = null, string? LotNumber = null, DateTime? DateReceived = null, long? BatchId = null,
-    string? Category = null, string? SubCategory = null);
+    string? Category = null, string? SubCategory = null, string? Location = null, bool MultipleLocations = false);
 public record InventoryPage(long WarehouseId, DateTimeOffset RetrievedAt, int Page, int Size,
     int? Total, IReadOnlyList<InventoryRow> Rows, bool DemoData = false);
 public record InventoryQuery(long Warehouse, long? Item, bool Containers, int Page = 1, int Size = 30,
@@ -96,7 +96,8 @@ public sealed partial class ManagerInventoryReader(Func<CancellationToken, Task<
     private const string Stock = """
 WITH Stock AS (
     SELECT i.ID, i.Code, i.Name, i.SortCode, i.Description, i.SerialNo, i.ContainerNo, i.ContainerID,
-           i.WarehouseID, c.Name AS Category, sc.Name AS SubCategory, u.Name AS UnitName,
+           i.WarehouseID, NULLIF(LTRIM(RTRIM(i.Location)), '') AS StorageLocation,
+           c.Name AS Category, sc.Name AS SubCategory, u.Name AS UnitName,
            i.UnitOfMeasureID, i.ConditionTypeID, t.Name AS ConditionName, i.ExpiryDate,
            i.OnHand, i.OnOrder, i.Available, i.LotNo, i.DateReceived, p.Name AS Purpose
     FROM Inventory i
@@ -120,7 +121,11 @@ SELECT BatchId AS Id, CASE WHEN COUNT(*)=1 THEN MAX(Code) END AS Code,
        SUM(OnHand) AS OnHand,
        CASE WHEN COUNT(OnOrder)=COUNT(*) THEN SUM(OnOrder) END AS OnOrder,
        CASE WHEN COUNT(Available)=COUNT(*) THEN SUM(Available) END AS Available,
-       COUNT(*) AS Lines, COUNT(*) OVER() AS Total, Category, SubCategory
+       COUNT(*) AS Lines, COUNT(*) OVER() AS Total, Category, SubCategory,
+       CASE WHEN COUNT(StorageLocation)=COUNT(*) AND MIN(StorageLocation)=MAX(StorageLocation)
+            THEN MIN(StorageLocation) END AS StorageLocation,
+       CASE WHEN COUNT(StorageLocation)=COUNT(*) AND MIN(StorageLocation)<>MAX(StorageLocation)
+            THEN 1 ELSE 0 END AS MultipleLocations
 FROM Batches
 WHERE (@id IS NULL OR BatchId=@id)
   AND (@unit IS NULL OR UnitName=@unit)
@@ -130,13 +135,14 @@ WHERE (@id IS NULL OR BatchId=@id)
   AND (@subCategory IS NULL OR SubCategory=@subCategory)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
-GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate,Category,SubCategory
+GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate,Category,SubCategory,SortCode,WarehouseID
 HAVING @search IS NULL OR MAX(CASE WHEN CHARINDEX(@search,Name)>0 OR CHARINDEX(@search,Code)>0
    OR CHARINDEX(@search,Description)>0 THEN 1 ELSE 0 END)=1
 """;
     private const string Detail = """
 SELECT ID,Code,Name,UnitName,ConditionName,ExpiryDate,OnHand,OnOrder,Available,
-       ContainerID,ContainerNo,SerialNo,Description,Purpose,LotNo,DateReceived,BatchId,COUNT(*) OVER() AS Total, Category, SubCategory
+       ContainerID,ContainerNo,SerialNo,Description,Purpose,LotNo,DateReceived,BatchId,COUNT(*) OVER() AS Total, Category, SubCategory,
+       StorageLocation,0 AS MultipleLocations
 FROM Batches WHERE (@id IS NULL OR BatchId=@id)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
@@ -157,7 +163,7 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
         using var cmd = db.CreateCommand();
         cmd.CommandTimeout = 10;
         var order = query.Containers ? "ID" : query.Sort switch {
-            "expiry" => "ExpiryDate,Id", "quantity" => "OnHand DESC,Id", _ => "Name,Id"
+            "expiry" => "ExpiryDate,Id", "quantity" => "OnHand DESC,Id", _ => "WarehouseID,SubCategory,SortCode,Id"
         };
         cmd.CommandText = Stock + "\n" + (query.Containers || query.Records ? Detail : Summary) +
             "\nORDER BY " + order + " OFFSET @offset ROWS FETCH NEXT @size ROWS ONLY";
@@ -191,7 +197,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
                 details ? Text(13) : null, details ? Text(14) : null,
                 details && !r.IsDBNull(15) ? r.GetDateTime(15) : null,
                 details ? Convert.ToInt64(r[16]) : null,
-                r["Category"] as string, r["SubCategory"] as string));
+                r["Category"] as string, r["SubCategory"] as string,
+                r["StorageLocation"] as string, (int)r["MultipleLocations"] == 1));
         }
         return new(query.Warehouse,DateTimeOffset.UtcNow,query.Page,query.Size,total,rows);
     }

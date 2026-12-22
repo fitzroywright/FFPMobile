@@ -47,7 +47,7 @@ internal fun BigDecimal?.quantity() = this?.let { value ->
 internal fun InventoryScreen(source: InventorySource, account: AccountSession, online: Boolean,
     back: () -> Unit, denied: () -> Unit) {
     var columnNames by rememberSaveable { mutableStateOf(StockColumn.defaults.map { it.name }) }
-    val columns = columnNames.map { StockColumn.valueOf(it) }
+    val columns = StockColumn.entries.filter { it.name in columnNames }
     val scroll = rememberScrollState()
     var request by remember { mutableStateOf(InventoryRequest(records = columns.any { it.record })) }
     var chooseColumns by remember { mutableStateOf(false) }
@@ -214,6 +214,7 @@ private fun InventoryCard(row: InventoryRow) {
             row.code?.let { Text(it,color = Color(0xFF465574)) }
             row.category?.takeIf { it.isNotBlank() }?.let { Text("Category: $it",color = navy) }
             row.subCategory?.takeIf { it.isNotBlank() }?.let { Text("SubCategory: $it",color = navy) }
+            Text("Location: " + StockColumn.Location.value(row,""), color = navy)
             Text(row.onHand.quantity() + " " + row.unit + " on hand",color = blue,
                 fontWeight = FontWeight.Bold,fontSize = 18.sp)
             Text("Pending " + row.onOrder.quantity() + " · Available " + row.available.quantity(),color = navy)

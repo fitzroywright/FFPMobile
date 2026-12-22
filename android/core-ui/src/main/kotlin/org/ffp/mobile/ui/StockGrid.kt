@@ -19,12 +19,13 @@ import java.time.LocalDate
 
 internal enum class StockColumn(val label: String, val width: Int, val numeric: Boolean = false,
     val record: Boolean = false) {
-    Warehouse("Warehouse",160), Name("Name",235), Code("Item code",150,record = true), Description("Description",300,record = true),
-    Category("Category",185), SubCategory("SubCategory",200),
-    Unit("Unit of Measure",145), Purpose("Purpose",165,record = true),
-    OnHand("OnHand",125,true), OnOrder("Pending",125,true), Available("Available",125,true),
-    Expiry("Expiry Date",140), Condition("Condition",145), Lot("Lot Number",150,record = true),
-    Container("Container No",175,record = true), Received("Date Received",165,record = true);
+    Warehouse("Warehouse",160), Category("Category",185), SubCategory("SubCategory",200),
+    Name("Name",235), Description("Description",300,record = true),
+    Unit("Unit Of Measure",155), Purpose("Purpose",165,record = true),
+    Condition("Condition",145), Location("Location",155), Lot("Lot No",150,record = true),
+    Received("Date Received",165,record = true), Expiry("Date Expired",145),
+    OnHand("On Hand",125,true), OnOrder("Pending",125,true), Available("Available",125,true),
+    Code("Item code",150,record = true), Container("Container No",175,record = true);
 
     fun value(row: InventoryRow, warehouse: String): String = when (this) {
         Warehouse -> warehouse
@@ -40,6 +41,7 @@ internal enum class StockColumn(val label: String, val width: Int, val numeric: 
         Available -> row.available.quantity()
         Expiry -> row.expiry?.take(10)
         Condition -> row.condition
+        Location -> if (row.multipleLocations) "Multiple" else row.location
         Lot -> row.lotNumber
         Container -> row.container
         Received -> row.dateReceived?.take(10)
@@ -112,7 +114,7 @@ internal fun StockFilters(request: InventoryRequest, apply: (Map<String,String>)
     AlertDialog(onDismissRequest = close, title = { Text("Filter inventory") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for ((key,label) in listOf("category" to "Category", "subCategory" to "SubCategory",
-                "unit" to "Unit of Measure", "condition" to "Condition",
+                "unit" to "Unit Of Measure", "condition" to "Condition",
                 "containerNo" to "Container No", "from" to "Expiry from (YYYY-MM-DD)", "through" to "Expiry through (YYYY-MM-DD)")) {
                 OutlinedTextField(values[key].orEmpty(), { values = values + (key to it.take(80)) },
                     label = { Text(label) }, singleLine = true,
