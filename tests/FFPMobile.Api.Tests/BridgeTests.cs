@@ -7,6 +7,30 @@ namespace FFPMobile.Tests;
 
 public sealed class BridgeTests
 {
+    [Theory]
+    [InlineData("location")]
+    [InlineData("bin")]
+    public void StorageFiltersRespectManagerColumnLengths(string order)
+    {
+        var query = new InventoryQuery(1,null,false,Sort:order,Location:"Aisle 01",Bin:"0002");
+        Assert.True(query.Valid);
+        Assert.False((query with {Bin = new string('b',21)}).Valid);
+        Assert.False((query with {Location = new string('l',21)}).Valid);
+    }
+
+    [Fact]
+    public void SnapshotDoesNotGuessOneOfSeveralBins()
+    {
+        var line = new BlindLine(1,null,"Rice",null,"Bag",null,null);
+        var source = line with { Code="003", Location="A", Bin="01" };
+        var single = ManagerInventoryReader.MapCodes([line],[source]).Single();
+        Assert.Equal("01",single.Bin);
+        var many = ManagerInventoryReader.MapCodes([line],[source,source with { Bin="02" }]).Single();
+        Assert.True(many.MultipleStoragePositions);
+        Assert.Null(many.Bin);
+        Assert.Equal("003",many.Code);
+    }
+
     private static readonly WarehouseIdentity Employee = new("common-id", Guid.NewGuid(), Guid.NewGuid());
     private static readonly Guid XafUser = Guid.NewGuid();
 

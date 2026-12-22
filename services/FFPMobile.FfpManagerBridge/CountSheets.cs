@@ -1,13 +1,17 @@
 using System.Data;
+using System.Text.Json.Serialization;
 using Microsoft.Data.SqlClient;
 
 namespace FFPMobile.FfpManagerBridge;
 
 public record CountHeader(long Id,long WarehouseId,string Warehouse,string Number,string Name,string? Description,
-    string? Date,int Lines,bool DemoData = false);
+    string? Date,int Lines,bool DemoData = false,[property:System.Text.Json.Serialization.JsonIgnore(Condition=System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)] TeamScope? Team = null);
 public record BlindLine(long Id,string? ProductNo,string Name,string? Description,string? Unit,
     string? Condition,string? Expiry,long? UnitId = null,long? ConditionId = null,
-    string? Code = null,string[]? Codes = null)
+    string? Code = null,string[]? Codes = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Location = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingNull)] string? Bin = null,
+    [property:JsonIgnore(Condition=JsonIgnoreCondition.WhenWritingDefault)] bool MultipleStoragePositions = false)
 {
     public CountIdentity Identity() => new(Name,Description ?? "",UnitId,ConditionId,Expiry);
 }
@@ -16,7 +20,8 @@ public record CountReference(long Id,string Name);
 public record BlindSheet(CountHeader Header,IReadOnlyList<BlindLine> Items,
     IReadOnlyList<BlindLine>? Catalogue = null,IReadOnlyList<CountReference>? Units = null,
     IReadOnlyList<CountReference>? Conditions = null,string? Revision = null,string? StageId = null,
-    bool CanSubmit = false,bool? RequireComplete = null,bool CanAdd = false);
+    bool CanSubmit = false,bool? RequireComplete = null,bool CanAdd = false,
+    Dictionary<long,string>? Previous = null,List<long>? ReadOnlyLines = null);
 public interface ICountSheetReader
 {
     Task<IReadOnlyList<CountHeader>> ListSheetsAsync(IReadOnlyList<long> ids,CancellationToken ct);
@@ -33,6 +38,15 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
         FROM CountSheets s JOIN Warehouses w ON w.ID=s.WarehouseID
         WHERE s.GCRecord IS NULL AND ISNULL(s.IsDeleted,0)=0 AND s.IsPosted=0 AND ISNULL(s.IsInventoryLocked,0)=0
         """;
+    // An event sheet cannot be processed through the submission-order contract.
+    // The same guard runs in the serializable transaction used by queued retries.
+    private static async Task<string> LegacyHeadersAsync(SqlCommand cmd,CancellationToken ct)
+    {
+        cmd.CommandText = "SELECT COL_LENGTH('dbo.CountSheets','StockCountEventID')";
+        return await cmd.ExecuteScalarAsync(ct) is DBNull ? Headers :
+            Headers + " AND s.StockCountEventID IS NULL";
+    }
+
     private static string? Text(SqlDataReader r,int index) => r.IsDBNull(index) ? null : r.GetValue(index).ToString();
     private static CountHeader Header(SqlDataReader r) => new(Convert.ToInt64(r[0]),Convert.ToInt64(r[1]),
         Text(r,2) ?? "",Text(r,3) ?? "",Text(r,4) ?? "",Text(r,5),Text(r,6),r.GetInt32(7));
@@ -48,7 +62,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
             p.Value = id;
             return p.ParameterName;
         });
-        cmd.CommandText = Headers + " AND s.WarehouseID IN ("+string.Join(",",parameters)+") ORDER BY s.ID DESC";
+        cmd.CommandText = await LegacyHeadersAsync(cmd,ct) + " AND s.WarehouseID IN ("+string.Join(",",parameters)+") ORDER BY s.ID DESC";
         await using var rows = await cmd.ExecuteReaderAsync(ct);
         List<CountHeader> result = [];
         while (await rows.ReadAsync(ct)) result.Add(Header(rows));
@@ -69,7 +83,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
     {
         using var cmd = db.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = Headers + " AND s.WarehouseID=@warehouse AND s.ID=@sheet";
+        cmd.CommandText = await LegacyHeadersAsync(cmd,ct) + " AND s.WarehouseID=@warehouse AND s.ID=@sheet";
         cmd.Parameters.Add("@warehouse",SqlDbType.BigInt).Value = warehouse;
         cmd.Parameters.Add("@sheet",SqlDbType.BigInt).Value = sheet;
         CountHeader header;
@@ -102,7 +116,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
         // never inferred from ProductNo. One snapshot line can have several codes.
         cmd.CommandText = """
             SELECT i.ID,i.Code,i.Name,i.Description,u.Name,c.Name,CONVERT(char(10),i.ExpiryDate,23),
-                   i.UnitOfMeasureID,i.ConditionTypeID
+                   i.UnitOfMeasureID,i.ConditionTypeID,i.Location,i.[Bin]
             FROM Inventory i JOIN CountSheets s ON s.ID=@sheet AND i.WarehouseID=s.WarehouseID
             LEFT JOIN UnitsOfMeasure u ON u.ID=i.UnitOfMeasureID
             LEFT JOIN ConditionTypes c ON c.ID=i.ConditionTypeID
@@ -116,7 +130,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
             while (await rows.ReadAsync(ct))
                 catalogue.Add(new(Convert.ToInt64(rows[0]),null,Text(rows,2) ?? "Name Missing",
                     Text(rows,3) ?? "Description Missing",Text(rows,4),Text(rows,5),Text(rows,6),
-                    Key(rows,7),Key(rows,8),Text(rows,1)));
+                    Key(rows,7),Key(rows,8),Text(rows,1),Location:Text(rows,9),Bin:Text(rows,10)));
         }
         async Task<List<CountReference>> References(string sql)
         {
@@ -135,12 +149,18 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
 
     public static BlindLine[] MapCodes(IEnumerable<BlindLine> lines,IEnumerable<BlindLine> inventory)
     {
-        var codes = inventory.Where(x => !string.IsNullOrWhiteSpace(x.Code))
-            .GroupBy(x => x.Identity()).ToDictionary(g => g.Key,
-                g => g.Select(x => x.Code!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
+        var byIdentity = inventory.ToLookup(x => x.Identity());
         return lines.Select(line => {
-            var matches = !string.IsNullOrWhiteSpace(line.Code) ? new[] { line.Code } : codes.GetValueOrDefault(line.Identity()) ?? [];
-            return line with { Code = matches.Length == 1 ? matches[0] : null, Codes = matches };
+            var sources = byIdentity[line.Identity()];
+            var matches = !string.IsNullOrWhiteSpace(line.Code) ? new[] { line.Code } :
+                sources.Where(x => !string.IsNullOrWhiteSpace(x.Code)).Select(x => x.Code!)
+                    .Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
+            // A legacy snapshot groups several inventory rows. Never infer a particular bin from one row.
+            var positions = sources.Select(x => (x.Location,x.Bin)).Distinct().Take(2).ToArray();
+            return line with { Code = matches.Length == 1 ? matches[0] : null, Codes = matches,
+                Location = positions.Length == 1 ? positions[0].Location : null,
+                Bin = positions.Length == 1 ? positions[0].Bin : null,
+                MultipleStoragePositions = positions.Length > 1 };
         }).ToArray();
     }
 }

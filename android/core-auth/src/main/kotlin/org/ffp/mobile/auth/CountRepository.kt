@@ -157,6 +157,7 @@ class CountRepository @Inject constructor(
 
     private suspend fun editable(key: String,s: BlindSheet) {
         val h=s.header
+        check(h.team == null || s.canSubmit)
         val id=transactionId(key,s)
         check(mobile.get().outbox().watchCount(id,key).first()==null)
         val latest=db.load(key+"\nlatest\n"+h.demoData,h.warehouseId,h.id)?.decodeToString()
@@ -223,6 +224,7 @@ class CountRepository @Inject constructor(
             val partition = partitionKey(key,sheet)
             val counts = physicalSnapshot(sheet.items.map { it.id },
                 db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity })
+            if (h.team != null) require(db.counts(partition,h.warehouseId,h.id).size == sheet.items.size)
             val id = transactionId(key,sheet)
             val existing = sheet.items.filter { it.clientId == null }.mapNotNull { item ->
                 counts[item.id]?.let { CountValue(item.id,it) }
@@ -266,10 +268,13 @@ class CountRepository @Inject constructor(
                             // A reader-only Bridge still supplies authorized, unposted sheets.
                             available.map { CountState(it.warehouseId,it.id,it.number,"Status unavailable",null,0,null,false,false) }
                         }
-                        states=updated.associateBy { it.sheetId }
+                        val workStates=updated + available.filter { it.team != null }.map {
+                            CountState(it.warehouseId,it.id,it.number,"Assigned",null,0,null,false,false)
+                        }
+                        states=workStates.associateBy { it.sheetId }
                         list=available.filter { h -> states[h.id]?.let { it.warehouseId==h.warehouseId && !it.closed }==true }
                         db.storeList(Download(key,0,0,gson.toJson(list).toByteArray()),
-                            Download(stateKey,0,0,gson.toJson(updated).toByteArray()))
+                            Download(stateKey,0,0,gson.toJson(workStates).toByteArray()))
                         cached=false
                         if (selected!=null && list.any { it.id==selected.id && it.warehouseId==selected.warehouseId })
                             fresh=client.countSheet(auth,selected.warehouseId,selected.id)
@@ -315,6 +320,13 @@ class CountRepository @Inject constructor(
                 if (fresh!=null || last!=partition) {
                     val seed=mutableListOf<PhysicalCount>()
                     val state=states[h.id]
+                    if (firstDownload && h.team != null) {
+                        val ids=sheet.items.map { it.id }.toSet()
+                        for ((id,quantity) in sheet.previous.orEmpty()) {
+                            require(id in ids && quantity.isNotBlank() && validPhysical(quantity))
+                            seed.add(PhysicalCount(partition,h.warehouseId,h.id,id,quantity))
+                        }
+                    }
                     if (firstDownload && state?.status=="Returned" && state.submissionId!=null) {
                         // Only the original employee on this device can recover their own returned quantities.
                         val entry=mobile.get().outbox().watchCount(requireNotNull(state.submissionId),key).first()
@@ -374,7 +386,7 @@ class CountRepository @Inject constructor(
         lock.withLock {
             val key = owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
             val h = sheet.header
-            require(validPhysical(value) && h in headers(key) && sheet.items.any { it.id == line })
+            require(sheet.editableLine(line) && validPhysical(value) && h in headers(key) && sheet.items.any { it.id == line })
             editable(key,sheet)
             val partition = partitionKey(key,sheet)
             if (value.isEmpty()) db.clear(partition,h.warehouseId,h.id,line)

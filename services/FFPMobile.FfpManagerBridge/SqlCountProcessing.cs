@@ -73,6 +73,7 @@ public sealed partial class SqlCountProcessing(
     {
         if (!await Allowed(actor,warehouse,ct)) throw new CountDenied();
         await using var db = await OpenAsync(ct);
+        if(sheet>=TeamBase) return await TeamReceipt(db,null,await Leader(actor,ct),actor,warehouse,sheet,id,ct);
         return await Find(db,null,actor,warehouse,sheet,id,ct);
     }
 

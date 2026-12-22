@@ -8,6 +8,9 @@ public sealed class XafWarehouseAccess(
     IReadOnlyDictionary<string,FfpManagerBinding> bindings,
     Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate) : IWarehousePermissionSource
 {
+    public async Task<Guid?> VerifiedUserAsync(WarehouseIdentity identity,CancellationToken ct) =>
+        (await Decision(identity,ct))?.UserId;
+
     private async Task<EffectiveWarehousePermissions?> Decision(WarehouseIdentity employee,CancellationToken ct)
     {
         if (!bindings.TryGetValue(employee.AccountId,out var binding) ||

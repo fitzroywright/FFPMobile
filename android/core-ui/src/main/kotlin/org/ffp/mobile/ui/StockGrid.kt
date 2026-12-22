@@ -22,7 +22,7 @@ internal enum class StockColumn(val label: String, val width: Int, val numeric: 
     Warehouse("Warehouse",160), Category("Category",185), SubCategory("SubCategory",200),
     Name("Name",235), Description("Description",300,record = true),
     Unit("Unit Of Measure",155), Purpose("Purpose",165,record = true),
-    Condition("Condition",145), Location("Location",155), Lot("Lot No",150,record = true),
+    Condition("Condition",145), Location("Location",155), Bin("Bin",130), Lot("Lot No",150,record = true),
     Received("Date Received",165,record = true), Expiry("Date Expired",145),
     OnHand("On Hand",125,true), OnOrder("Pending",125,true), Available("Available",125,true),
     Code("Item code",150,record = true), Container("Container No",175,record = true);
@@ -42,6 +42,7 @@ internal enum class StockColumn(val label: String, val width: Int, val numeric: 
         Expiry -> row.expiry?.take(10)
         Condition -> row.condition
         Location -> if (row.multipleLocations) "Multiple" else row.location
+        Bin -> row.bin
         Lot -> row.lotNumber
         Container -> row.container
         Received -> row.dateReceived?.take(10)
@@ -117,6 +118,7 @@ internal fun StockFilters(request: InventoryRequest, apply: (Map<String,String>)
     AlertDialog(onDismissRequest = close, title = { Text("Filter inventory") }, text = {
         Column(Modifier.verticalScroll(rememberScrollState()),verticalArrangement = Arrangement.spacedBy(10.dp)) {
             for ((key,label) in listOf("category" to "Category", "subCategory" to "SubCategory",
+                "location" to "Location", "bin" to "Bin",
                 "unit" to "Unit Of Measure", "condition" to "Condition",
                 "containerNo" to "Container No",
                 "receivedFrom" to "Date Received from (YYYY-MM-DD)",

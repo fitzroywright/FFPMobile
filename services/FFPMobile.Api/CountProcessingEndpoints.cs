@@ -68,6 +68,11 @@ public static partial class WarehouseEndpoints
                 data.SubmissionId==Guid.Empty || data.DemoData!=DemoData(http)) return Error(400,"invalid-count-payload");
             var prior = await service.ReceiptAsync(scope.Actor,warehouse,sheet,data.SubmissionId,scope.Token);
             if (prior!=null) return prior.Matches(data) ? Results.Ok(prior) : Error(409,"submission-id-reused");
+            if(sheet>=SqlCountProcessing.TeamBase)
+            {
+                if(service is not SqlCountProcessing teams) return Error(503,"count-processing-unavailable");
+                return Results.Ok(await teams.SubmitTeam(scope.Actor,data,maxLines,scope.Token));
+            }
             var current = await reader.OpenSheetAsync(warehouse,sheet,scope.Token);
             if (current==null) return Error(409,"sheet-unavailable");
             current=current with { Header=current.Header with { DemoData=DemoData(http) } };

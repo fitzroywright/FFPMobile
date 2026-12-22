@@ -82,6 +82,8 @@ public static partial class WarehouseEndpoints
             var scope = Current(http);
             if (scope.Reader is not ICountSheetReader reader) return Error(503,"counts-unavailable");
             var rows = await reader.ListSheetsAsync(scope.Ids, scope.Token);
+            if (http.RequestServices.GetService<ICountProcessing>() is SqlCountProcessing teams)
+                rows=rows.Concat(await teams.Assignments(scope.Actor,scope.Ids,scope.Token)).ToArray();
             return Results.Ok(rows.Select(h => h with { DemoData = DemoData(http) }).ToArray());
         }).WithMetadata(new CountDraft()).Produces<CountHeader[]>();
         group.MapGet("/{warehouse:long}/stock-counts/{sheet:long}", async (HttpContext http,long warehouse,long sheet) =>
@@ -89,6 +91,13 @@ public static partial class WarehouseEndpoints
             if (sheet <= 0) return Error(400,"invalid-sheet");
             var scope = Current(http);
             if (scope.Reader is not ICountSheetReader reader) return Error(503,"counts-unavailable");
+            if(sheet>=SqlCountProcessing.TeamBase)
+            {
+                if(http.RequestServices.GetService<ICountProcessing>() is not SqlCountProcessing teams)
+                    return Error(503,"count-processing-unavailable");
+                var team=await teams.TeamSheet(scope.Actor,warehouse,sheet,scope.Token);
+                return Results.Ok(team with { Header=team.Header with { DemoData=DemoData(http) } });
+            }
             var result = await reader.OpenSheetAsync(warehouse,sheet,scope.Token);
             if (result == null) return Error(404,"sheet-unavailable");
             result = result with { Header = result.Header with { DemoData = DemoData(http) } };
@@ -113,19 +122,19 @@ public static partial class WarehouseEndpoints
         group.MapGet("/{warehouse:long}/inventory", (HttpContext http,long warehouse,
             int? page,int? size,string? search,string? unit,string? condition,DateOnly? from,DateOnly? through,
             string? sort,long? item,bool? records,string? containerNo,string? category,string? subCategory,
-            DateOnly? receivedFrom,DateOnly? receivedThrough) => Read(http,new(warehouse,item,false,page ?? 1,size ?? 30,
+            DateOnly? receivedFrom,DateOnly? receivedThrough,string? location,string? bin) => Read(http,new(warehouse,item,false,page ?? 1,size ?? 30,
                 string.IsNullOrWhiteSpace(search) ? null : search.Trim(),unit,condition,from,through,sort ?? "name",records ?? false,
                 string.IsNullOrWhiteSpace(containerNo) ? null : containerNo.Trim(),
                 string.IsNullOrWhiteSpace(category) ? null : category.Trim(),
-                string.IsNullOrWhiteSpace(subCategory) ? null : subCategory.Trim(),receivedFrom,receivedThrough))).Produces<InventoryPage>();
+                string.IsNullOrWhiteSpace(subCategory) ? null : subCategory.Trim(),receivedFrom,receivedThrough,location?.Trim(),bin?.Trim()))).Produces<InventoryPage>();
         group.MapGet("/{warehouse:long}/inventory/{item:long}", (HttpContext http,long warehouse,long item) =>
             Read(http,new(warehouse,item,false))).Produces<InventoryPage>();
         group.MapGet("/{warehouse:long}/inventory/{item:long}/containers",
             (HttpContext http,long warehouse,long item,int? page,int? size,string? containerNo,
-                DateOnly? receivedFrom,DateOnly? receivedThrough) =>
+                DateOnly? receivedFrom,DateOnly? receivedThrough,string? location,string? bin) =>
                 Read(http,new(warehouse,item,true,page ?? 1,size ?? 30,
                     ContainerNo: string.IsNullOrWhiteSpace(containerNo) ? null : containerNo.Trim(),
-                    ReceivedFrom: receivedFrom, ReceivedThrough: receivedThrough))).Produces<InventoryPage>();
+                    ReceivedFrom: receivedFrom, ReceivedThrough: receivedThrough, Location: location?.Trim(), Bin: bin?.Trim()))).Produces<InventoryPage>();
     }
 
     private sealed record CountDraft;

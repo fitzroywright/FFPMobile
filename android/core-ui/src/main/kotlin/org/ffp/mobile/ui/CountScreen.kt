@@ -90,12 +90,13 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
         catch (_: InventoryDenied) { denied() }
         catch (_: Exception) { awaitingStatus=false; value="Cannot verify saved submission. Refresh to retry." }
     }
-    val locked = !statusLoaded || submitting || awaitingStatus || receipt != null
+    val locked = (sheet?.header?.team != null && sheet.canSubmit == false) || !statusLoaded || submitting || awaitingStatus || receipt != null
     if (confirming && sheet != null) {
         val missing = sheet.items.size-edits.size
         val added = sheet.items.count { it.clientId != null }
         val issue = when {
             sheet.revision.isNullOrBlank() -> "Refresh this sheet online before submitting."
+            sheet.header.team != null && missing > 0 -> "Enter all assigned quantities, including zero."
             !safe -> "Finish saving valid quantities first."
             sheet.items.isEmpty() -> "This sheet has no items."
             else -> null
@@ -104,8 +105,8 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
             text = { Column {
                 Text(sheet.header.number + " · " + sheet.header.warehouse)
                 Text("Existing lines " + sheet.header.lines + " · Added " + added)
-                Text("Entered " + edits.size + " · Defaulted to zero " + missing)
-                if (missing > 0) Text("Untouched lines will be submitted as zero.")
+                Text("Entered " + edits.size + (if (sheet.header.team == null) " / Defaulted to zero " else " / Uncounted ") + missing)
+                if (missing > 0 && sheet.header.team == null) Text("Untouched lines will be submitted as zero.")
                 Text(issue ?: if (sheet.canSubmit) "Queue this snapshot for FFP Manager?"
                     else "Processing is unavailable. Queue for automatic retry? This locks the draft until reviewed.")
             } },confirmButton = { TextButton(enabled = issue == null && !locked,onClick = {
@@ -154,7 +155,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
         confirmButton = { TextButton(onClick = { addError = false }) { Text("Close") } })
 
     fun save(id: Long, text: String) {
-        if (sheet == null || locked) return
+        if (sheet == null || locked || !sheet.editableLine(id)) return
         if (text.isBlank()) edits.remove(id) else edits[id] = text
         saved = false
         saving++
@@ -202,6 +203,16 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
         val h = sheet?.header
         if (h != null) {
             Text(listOfNotNull(h.warehouse,h.name,h.date).joinToString(" · "),color = ink,fontSize = 14.sp)
+            h.team?.let { team ->
+                var roster by remember(h.id) { mutableStateOf(false) }
+                Text(team.label,color = ink,fontSize = 13.sp)
+                TextButton(onClick = { roster = true }) { Text("Leader: " + team.leader + " / Members") }
+                if (roster) AlertDialog(onDismissRequest = { roster = false },
+                    title = { Text(team.label) },text = { LazyColumn { items(listOf(team.leader)+team.members) { Text(it) } } },
+                    confirmButton = { TextButton(onClick = { roster = false }) { Text("Close") } })
+                if (sheet?.canSubmit == false) Text("Read-only assignment",fontSize=13.sp)
+                else if (!sheet?.previous.isNullOrEmpty()) Text("Recount: only requested lines are editable",fontSize=13.sp)
+            }
             h.description?.takeIf { it.isNotBlank() }?.let { Text(it,fontSize = 13.sp) }
         }
         if (!online || data.cached) Text("Offline copy · may be outdated",color = Color(0xFF884000))
@@ -243,7 +254,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
         if (sheet == null) {
             val shown = headers.filter { row ->
                 (warehouse == null || row.warehouseId == warehouse) &&
-                    listOfNotNull(row.name,row.description,row.number,row.warehouse,row.date).any { it.contains(search,true) }
+                    listOfNotNull(row.name,row.description,row.number,row.warehouse,row.date,row.team?.label).any { it.contains(search,true) }
             }
             if (shown.isEmpty()) Text(if (data.cached && headers.isEmpty()) "No downloaded sheets" else "No matching sheets")
             LazyColumn {
@@ -251,6 +262,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                     HorizontalDivider()
                     Column(Modifier.fillMaxWidth().heightIn(min = 56.dp).clickable { selected = row }.padding(vertical = 6.dp)) {
                         Text(row.number + " · " + row.name,color = ink,fontWeight = FontWeight.Bold)
+                        row.team?.let { Text(it.label,fontSize = 13.sp) }
                         row.description?.takeIf { it.isNotBlank() }?.let { Text(it,fontSize = 13.sp,maxLines = 2) }
                         val progress = data.progress[row.id]
                         val status=data.localStatus[row.id] ?: data.states[row.id]?.status ?: "Open"
@@ -266,7 +278,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
             }
         } else {
             val matches = remember(sheet,search) { sheet.items.filter { row ->
-                row.matchesCode(search) || listOfNotNull(row.name,row.description).any { it.contains(search,true) }
+                row.matchesCode(search) || listOfNotNull(row.name,row.description,row.location,row.bin).any { it.contains(search,true) }
             } }
             val rows = if (filter == "All") matches else matches.filter { it.id == active || it.id in failures || (it.id in edits) == (filter == "Counted") }
             if (rows.isEmpty()) Text("No matching lines")
@@ -286,15 +298,15 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                             Text(line.name,color = ink,fontWeight = FontWeight.SemiBold,fontSize = 15.sp)
                             Text(listOfNotNull(line.code ?: line.codes?.takeIf { it.isNotEmpty() }?.let { it.singleOrNull() ?: "${it.size} codes" },line.unit,if (line.clientId != null) "New" else null).joinToString(" · "),
                                 fontSize = 13.sp,lineHeight = 16.sp)
-                            if (expanded) Text(listOfNotNull(line.description,line.condition,line.expiry,line.productNo?.let { "Product $it" }).joinToString(" · "),fontSize = 13.sp)
+                            if (expanded) Text(listOfNotNull(line.description,line.condition,line.expiry,line.storageLabel,line.productNo?.let { "Product $it" }).joinToString(" · "),fontSize = 13.sp)
                         }
-                        val value = edits[line.id] ?: if (active == line.id) "" else "0"
+                        val value = edits[line.id] ?: if (active == line.id || sheet.header.team != null) "" else "0"
                         OutlinedTextField(value,{ next ->
                             if (next.length <= 40 && next.matches(Regex("[0-9]+([.][0-9]*)?|"))) save(line.id,next)
                         },Modifier.width(110.dp).focusRequester(field).onFocusChanged {
                             if (it.isFocused) active = line.id else if (active == line.id) active = null
                         }.semantics { contentDescription = "Count for " + line.name },
-                            placeholder = { Text("0") },label = { Text(if (line.id in edits) "Count" else "Count · —",fontSize=12.sp) },readOnly = locked,singleLine = true,isError = line.id in failures,
+                            placeholder = { Text("0") },label = { Text(if (line.id in edits) "Count" else "Count · —",fontSize=12.sp) },readOnly = locked || !sheet.editableLine(line.id),singleLine = true,isError = line.id in failures,
                             textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.End),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal,imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { input = ""; buffer.clear(); target = null; searchFocus.requestFocus() }))

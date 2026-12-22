@@ -25,7 +25,7 @@ internal fun codeLines(lines: List<BlindLine>,value: String) =
     lines.filter { it.matchesCode(value.trimEnd('\r','\n','\t')) }
 
 internal fun BlindLine.identification() =
-    listOfNotNull(code ?: codes?.takeIf { it.isNotEmpty() }?.let { it.singleOrNull() ?: "${it.size} codes" },name,description,unit,condition,expiry)
+    listOfNotNull(code ?: codes?.takeIf { it.isNotEmpty() }?.let { it.singleOrNull() ?: "${it.size} codes" },name,description,unit,condition,expiry,storageLabel)
         .filter(String::isNotBlank).joinToString(" · ")
 
 @Composable

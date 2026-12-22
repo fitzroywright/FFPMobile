@@ -8,19 +8,20 @@ public record InventoryRow(long Id, string? Code, string Name, string Unit, stri
     DateTime? Expiry, decimal OnHand, decimal? OnOrder, decimal? Available, int Lines,
     long? ContainerId = null, string? Container = null, string? Serial = null, string? Description = null,
     string? Purpose = null, string? LotNumber = null, DateTime? DateReceived = null, long? BatchId = null,
-    string? Category = null, string? SubCategory = null, string? Location = null, bool MultipleLocations = false);
+    string? Category = null, string? SubCategory = null, string? Location = null, bool MultipleLocations = false, string? Bin = null);
 public record InventoryPage(long WarehouseId, DateTimeOffset RetrievedAt, int Page, int Size,
     int? Total, IReadOnlyList<InventoryRow> Rows, bool DemoData = false);
 public record InventoryQuery(long Warehouse, long? Item, bool Containers, int Page = 1, int Size = 30,
     string? Search = null, string? Unit = null, string? Condition = null,
     DateOnly? From = null, DateOnly? Through = null, string Sort = "name", bool Records = false, string? ContainerNo = null,
-    string? Category = null, string? SubCategory = null, DateOnly? ReceivedFrom = null, DateOnly? ReceivedThrough = null)
+    string? Category = null, string? SubCategory = null, DateOnly? ReceivedFrom = null, DateOnly? ReceivedThrough = null, string? Location = null, string? Bin = null)
 {
     public bool Valid => Warehouse > 0 && Item is not <= 0 && (!Containers || Item.HasValue)
         && Page is > 0 and <= 100000 && Size is > 0 and <= 100
         && Search?.Length is not > 120 && Unit?.Length is not > 80 && Condition?.Length is not > 80 && ContainerNo?.Length is not > 80
         && Category?.Length is not > 80 && SubCategory?.Length is not > 80
-        && Sort is "name" or "expiry" or "quantity" && !(Through < From) && Through != DateOnly.MaxValue
+        && Location?.Length is not > 20 && Bin?.Length is not > 20
+        && Sort is "location" or "bin" or "name" or "expiry" or "quantity" && !(Through < From) && Through != DateOnly.MaxValue
         && !(ReceivedThrough < ReceivedFrom) && ReceivedThrough != DateOnly.MaxValue;
 }
 
@@ -97,7 +98,7 @@ public sealed partial class ManagerInventoryReader(Func<CancellationToken, Task<
     private const string Stock = """
 WITH Stock AS (
     SELECT i.ID, i.Code, i.Name, i.SortCode, i.Description, i.SerialNo, i.ContainerNo, i.ContainerID,
-           i.WarehouseID, NULLIF(LTRIM(RTRIM(i.Location)), '') AS StorageLocation,
+           i.WarehouseID, NULLIF(LTRIM(RTRIM(i.Location)), '') AS StorageLocation, NULLIF(LTRIM(RTRIM(i.[Bin])), '') AS StorageBin,
            c.Name AS Category, sc.Name AS SubCategory, u.Name AS UnitName,
            i.UnitOfMeasureID, i.ConditionTypeID, t.Name AS ConditionName, i.ExpiryDate,
            i.OnHand, i.OnOrder, i.Available, i.LotNo, i.DateReceived, p.Name AS Purpose
@@ -112,7 +113,7 @@ WITH Stock AS (
       AND w.ShowInWarehouseReports=1
 ), Batches AS (
     SELECT *, MIN(ID) OVER (PARTITION BY WarehouseID,Category,SubCategory,SortCode,Name,
-        UnitOfMeasureID,ConditionTypeID,ExpiryDate) AS BatchId
+        UnitOfMeasureID,ConditionTypeID,ExpiryDate,StorageLocation,StorageBin) AS BatchId
     FROM Stock
 )
 """;
@@ -123,12 +124,11 @@ SELECT BatchId AS Id, CASE WHEN COUNT(*)=1 THEN MAX(Code) END AS Code,
        CASE WHEN COUNT(OnOrder)=COUNT(*) THEN SUM(OnOrder) END AS OnOrder,
        CASE WHEN COUNT(Available)=COUNT(*) THEN SUM(Available) END AS Available,
        COUNT(*) AS Lines, COUNT(*) OVER() AS Total, Category, SubCategory,
-       CASE WHEN COUNT(StorageLocation)=COUNT(*) AND MIN(StorageLocation)=MAX(StorageLocation)
-            THEN MIN(StorageLocation) END AS StorageLocation,
-       CASE WHEN COUNT(StorageLocation)=COUNT(*) AND MIN(StorageLocation)<>MAX(StorageLocation)
-            THEN 1 ELSE 0 END AS MultipleLocations
+       StorageLocation,0 AS MultipleLocations,StorageBin
 FROM Batches
 WHERE (@id IS NULL OR BatchId=@id)
+  AND (@location IS NULL OR StorageLocation=@location)
+  AND (@bin IS NULL OR StorageBin=@bin)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
   AND (@containerNo IS NULL OR ContainerNo=@containerNo)
@@ -138,15 +138,17 @@ WHERE (@id IS NULL OR BatchId=@id)
   AND (@receivedUntil IS NULL OR DateReceived<@receivedUntil)
   AND (@from IS NULL OR ExpiryDate>=@from)
   AND (@until IS NULL OR ExpiryDate<@until)
-GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate,Category,SubCategory,SortCode,WarehouseID
+GROUP BY BatchId,Name,UnitName,ConditionName,ExpiryDate,Category,SubCategory,SortCode,WarehouseID,StorageLocation,StorageBin
 HAVING @search IS NULL OR MAX(CASE WHEN CHARINDEX(@search,Name)>0 OR CHARINDEX(@search,Code)>0
    OR CHARINDEX(@search,Description)>0 THEN 1 ELSE 0 END)=1
 """;
     private const string Detail = """
 SELECT ID,Code,Name,UnitName,ConditionName,ExpiryDate,OnHand,OnOrder,Available,
        ContainerID,ContainerNo,SerialNo,Description,Purpose,LotNo,DateReceived,BatchId,COUNT(*) OVER() AS Total, Category, SubCategory,
-       StorageLocation,0 AS MultipleLocations
+       StorageLocation,0 AS MultipleLocations,StorageBin
 FROM Batches WHERE (@id IS NULL OR BatchId=@id)
+  AND (@location IS NULL OR StorageLocation=@location)
+  AND (@bin IS NULL OR StorageBin=@bin)
   AND (@unit IS NULL OR UnitName=@unit)
   AND (@condition IS NULL OR ConditionName=@condition)
   AND (@containerNo IS NULL OR ContainerNo=@containerNo)
@@ -168,6 +170,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
         using var cmd = db.CreateCommand();
         cmd.CommandTimeout = 10;
         var order = query.Containers ? "ID" : query.Sort switch {
+            "location" => "StorageLocation,StorageBin,SortCode,Id",
+            "bin" => "StorageBin,StorageLocation,SortCode,Id",
             "expiry" => "ExpiryDate,Id", "quantity" => "OnHand DESC,Id", _ => "WarehouseID,SubCategory,SortCode,Id"
         };
         cmd.CommandText = Stock + "\n" + (query.Containers || query.Records ? Detail : Summary) +
@@ -181,6 +185,8 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
         Add("@containerNo", SqlDbType.NVarChar, query.ContainerNo);
         Add("@category", SqlDbType.NVarChar, query.Category);
         Add("@subCategory", SqlDbType.NVarChar, query.SubCategory);
+        Add("@location", SqlDbType.VarChar, query.Location);
+        Add("@bin", SqlDbType.VarChar, query.Bin);
         Add("@search", SqlDbType.NVarChar, query.Search);
         Add("@receivedFrom", SqlDbType.Date, query.ReceivedFrom?.ToDateTime(TimeOnly.MinValue));
         Add("@receivedUntil", SqlDbType.Date, query.ReceivedThrough?.AddDays(1).ToDateTime(TimeOnly.MinValue));
@@ -205,7 +211,7 @@ FROM Batches WHERE (@id IS NULL OR BatchId=@id)
                 details && !r.IsDBNull(15) ? r.GetDateTime(15) : null,
                 details ? Convert.ToInt64(r[16]) : null,
                 r["Category"] as string, r["SubCategory"] as string,
-                r["StorageLocation"] as string, (int)r["MultipleLocations"] == 1));
+                r["StorageLocation"] as string, (int)r["MultipleLocations"] == 1, r["StorageBin"] as string));
         }
         return new(query.Warehouse,DateTimeOffset.UtcNow,query.Page,query.Size,total,rows);
     }

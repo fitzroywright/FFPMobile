@@ -1,11 +1,20 @@
 package org.ffp.mobile.network
 
+data class TeamScope(val sheetId: Long, val assignmentId: Int, val eventName: String,
+    val pairName: String, val side: String, val location: String?, val bin: String?,
+    val leader: String, val members: List<String>) {
+    val label get() = listOfNotNull(eventName,pairName,"Team $side",location,bin).joinToString(" / ")
+}
+
 data class CountHeader(val id: Long, val warehouseId: Long, val warehouse: String,
-    val number: String, val name: String, val description: String?, val date: String?, val lines: Int, val demoData: Boolean = false)
+    val number: String, val name: String, val description: String?, val date: String?, val lines: Int, val demoData: Boolean = false, val team: TeamScope? = null)
 data class BlindLine(val id: Long, val productNo: String?, val name: String,
     val description: String?, val unit: String?, val condition: String?, val expiry: String?,
     val unitId: Long? = null,val conditionId: Long? = null,val code: String? = null,
-    val codes: List<String>? = null,val clientId: String? = null,val referenceId: Long? = null) {
+    val codes: List<String>? = null,val clientId: String? = null,val referenceId: Long? = null,
+    val location: String? = null,val bin: String? = null,val multipleStoragePositions: Boolean = false) {
+    val storageLabel: String? get() = if (multipleStoragePositions) "Multiple storage positions" else
+        listOfNotNull(location?.let { "Location $it" },bin?.let { "Bin $it" }).joinToString(" / ").ifEmpty { null }
     fun sameStock(other: BlindLine) = name == other.name && description.orEmpty() == other.description.orEmpty() &&
         unitId == other.unitId && conditionId == other.conditionId && expiry == other.expiry
     fun matchesCode(value: String) = value.isNotBlank() && (code == value || value in codes.orEmpty())
@@ -22,7 +31,9 @@ data class BlindSheet(val header: CountHeader, val items: List<BlindLine>,
     val catalogue: List<BlindLine>? = null,val units: List<CountReference>? = null,
     val conditions: List<CountReference>? = null,val revision: String? = null,
     val stageId: String? = null,val canSubmit: Boolean = false,
-    val canAdd: Boolean = false) {
+    val canAdd: Boolean = false, val previous: Map<Long,String>? = null,
+    val readOnlyLines: Set<Long>? = null) {
+    fun editableLine(id: Long) = header.team == null || (canSubmit && readOnlyLines != null && id !in readOnlyLines)
     // A revision identifies a blind sheet even before a processing window is available.
     val snapshotId: String? get() = stageId?.takeIf { it.isNotBlank() } ?: revision
 }

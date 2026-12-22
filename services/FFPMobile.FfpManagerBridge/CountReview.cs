@@ -45,6 +45,8 @@ public sealed partial class SqlCountProcessing : ICountReview
             p.Value=id;
             return p.ParameterName;
         });
+        cmd.CommandText="SELECT COL_LENGTH('dbo.CountSheets','StockCountEventID')";
+        bool eventSchema=await cmd.ExecuteScalarAsync(ct) is not DBNull;
         cmd.CommandText="""
             SELECT WarehouseID,SheetID,CountSheetNo,IsPosted,Locked,SubmissionID,
                    SubmissionNumber,Reason,ReturnedUtc
@@ -53,6 +55,7 @@ public sealed partial class SqlCountProcessing : ICountReview
               AND (@sheet IS NULL OR SheetID=@sheet)
               AND (IsPosted=0 OR (IsPosted=1 AND SubmissionID IS NOT NULL))
             """+" AND WarehouseID IN ("+string.Join(",",args)+")";
+        if (eventSchema) cmd.CommandText += " AND EXISTS (SELECT 1 FROM dbo.CountSheets s WHERE s.ID=MobileCountStatus.SheetID AND s.StockCountEventID IS NULL)";
         cmd.Parameters.Add("@demo",SqlDbType.Bit).Value=demo;
         cmd.Parameters.Add("@sheet",SqlDbType.BigInt).Value=(object?)sheet ?? DBNull.Value;
         await using var r=await cmd.ExecuteReaderAsync(ct);

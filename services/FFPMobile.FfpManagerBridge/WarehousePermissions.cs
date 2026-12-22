@@ -32,6 +32,7 @@ public static class OtherMobileModules
 
 public interface IWarehousePermissionSource
 {
+    Task<Guid?> VerifiedUserAsync(WarehouseIdentity identity,CancellationToken ct) => Task.FromResult<Guid?>(null);
     Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity identity, CancellationToken cancellationToken);
     Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity, CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<long>>([]);
@@ -99,6 +100,9 @@ public sealed class FfpManagerPermissionSource(
         if (decision?.Modules?.Contains(WarehouseModules.InventoryReports, StringComparer.Ordinal) != true) return [];
         return decision.FullInventoryWarehouseIds?.Where(id => id > 0).Distinct().ToArray() ?? [];
     }
+
+    public async Task<Guid?> VerifiedUserAsync(WarehouseIdentity identity,CancellationToken ct) =>
+        (await DecisionAsync(identity,ct))?.UserId;
 
     private async Task<EffectiveWarehousePermissions?> DecisionAsync(WarehouseIdentity identity, CancellationToken cancellationToken)
     {

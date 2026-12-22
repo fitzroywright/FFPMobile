@@ -31,10 +31,12 @@ class InventoryScreenTest {
 
     @Test fun inventoryColumnOrderAndLocation() {
         assertEquals(listOf("Warehouse","Category","SubCategory","Name","Description","Unit Of Measure",
-            "Purpose","Condition","Location","Lot No","Date Received","Date Expired","On Hand","Pending",
+            "Purpose","Condition","Location","Bin","Lot No","Date Received","Date Expired","On Hand","Pending",
             "Available","Item code","Container No"),StockColumn.entries.map { it.label })
         assertEquals("—",StockColumn.Location.value(row.copy(location = null),""))
         assertEquals("Multiple",StockColumn.Location.value(row.copy(location = null,multipleLocations = true),""))
+        assertEquals("B-09",StockColumn.Bin.value(row.copy(bin = "B-09"),""))
+        assertEquals("—",StockColumn.Bin.value(row,""))
         assertEquals("A-01",StockColumn.Location.value(row,""))
     }
 

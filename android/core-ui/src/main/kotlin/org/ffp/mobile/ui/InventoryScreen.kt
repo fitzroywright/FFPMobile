@@ -162,7 +162,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                                 Box {
                                     TextButton(onClick = { sorts = true }) { Text("Sort: " + request.sort, color = blue) }
                                     DropdownMenu(sorts, { sorts = false }) {
-                                        listOf("name","quantity","expiry").forEach { sort ->
+                                        listOf("name","quantity","expiry","location","bin").forEach { sort ->
                                             DropdownMenuItem(text = { Text(sort) }, onClick = {
                                                 sorts = false
                                                 request = changed.copy(sort = sort,page = 1)
@@ -183,7 +183,7 @@ internal fun InventoryScreen(source: InventorySource, account: AccountSession, o
                             StockGridRow(columns,scroll,row,selected?.name.orEmpty(),i % 2 == 1) {
                                 parent = changed
                                 request = InventoryRequest(warehouse,row.batchId ?: row.id,
-                                    filters = request.filters.filterKeys { it in setOf("containerNo","receivedFrom","receivedThrough") })
+                                    filters = request.filters.filterKeys { it in setOf("location","bin","containerNo","receivedFrom","receivedThrough") })
                             }
                         }
                     }
@@ -214,6 +214,7 @@ private fun InventoryCard(row: InventoryRow) {
             row.code?.let { Text(it,color = Color(0xFF465574)) }
             row.category?.takeIf { it.isNotBlank() }?.let { Text("Category: $it",color = navy) }
             row.subCategory?.takeIf { it.isNotBlank() }?.let { Text("SubCategory: $it",color = navy) }
+            Text("Bin: " + StockColumn.Bin.value(row,""), color = navy)
             Text("Location: " + StockColumn.Location.value(row,""), color = navy)
             Text(row.onHand.quantity() + " " + row.unit + " on hand",color = blue,
                 fontWeight = FontWeight.Bold,fontSize = 18.sp)
