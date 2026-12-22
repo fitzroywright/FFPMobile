@@ -29,7 +29,7 @@ Both calls require the signed enrolled Warehouse installation and a current bear
 
 ## Using Warehouse
 
-Follow INVENTORY.md to run the API and configure the HTTPS origin. Run app-warehouse in Android Studio. Sign in online with AD and open Stock Count. Search or filter the authorized headers. Download each required sheet while connected. The detail response includes a blind snapshot, revision, Code mappings and authorized reference data. The active window, if supplied, also specifies stageId and completeness policy.
+Follow INVENTORY.md to run the API and configure the HTTPS origin. Run app-warehouse in Android Studio. Sign in online with AD and open Stock Count. Search or filter the authorized headers. Download each required sheet while connected. The detail response includes a blind snapshot, revision, Code mappings and authorized reference data. The version 1 stageId field echoes the sheet revision for compatibility. Clients never select a count field.
 
 Use Find Code for an exact string, a keyboard scanner with Enter or Scan for a single camera capture. Keep leading zeros. Choose between matching lines by description, unit, condition and expiry. The downloaded warehouse catalogue supports offline lookup. Reopen online to refresh it. A missing mapping does not prove that a product does not exist. Add Item requires an explicit grant and a catalogue entry. Choose valid reference IDs. A duplicate offers Open Existing Item or Cancel. No master records are created.
 
@@ -39,7 +39,7 @@ Count accepts 0 through 922337203685477.5807 with at most four decimal places. U
 
 The signed version 1 JSON submission resource is /api/warehouses/{warehouse}/stock-counts/{sheet}/submissions. POST supplies submissionId, warehouseId, sheetId, stageId, revision, demoData, timestamp, existing line quantities and additions with client IDs. GET /{id} relative to that resource returns a processing receipt. Employee and installation come from authenticated context. Defaults for StockCount:MaxLines and StockCount:MaxBytes are 20000 and 4194304. Limits apply to submission only.
 
-Submit for Processing requires an authorized open window and an explicit completeness decision. Confirmation queues a snapshot in the encrypted outbox. Online synchronization checks for a matching receipt before retrying. After restart, renew the online session for the same account. A conflict or rejection retains the draft. A pending transaction is never proof of acceptance. Missing ICountProcessing returns 503. Tests inject a fixture only.
+Submit for Processing uses the downloaded revision. Confirmation queues the complete snapshot in the encrypted outbox even when the processing provider is temporarily unavailable. In that case the user is warned that queueing locks the draft. The server independently checks the current revision, write permissions, complete line set and verified submission history. Online synchronization checks for a matching receipt before retrying. After restart, renew the online session for the same account. A conflict or rejection retains the draft. A pending transaction is never proof of acceptance. Missing ICountProcessing returns 503. Tests inject a fixture only.
 
 ## FFP Manager decision required before writes
 

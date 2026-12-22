@@ -4,7 +4,7 @@ using System.Text.Json.Serialization;
 namespace FFPMobile.FfpManagerBridge;
 
 public record CountActor(WarehouseIdentity Employee,string Installation);
-public record CountWindow(string StageId,string Revision,bool RequireComplete,bool CanAdd,
+public record CountWindow(string Revision,bool CanAdd,
     [property: JsonIgnore] long? AcceptedSubmissions = null);
 
 // Null means leave that column untouched. History belongs to the sheet, across all users.
@@ -62,13 +62,13 @@ public static class CountValidation
             data.Values is null || data.Additions is null || data.Values.Length+data.Additions.Length is 0 ||
             data.Values.Length+data.Additions.Length>limit) return "invalid-count-payload";
         if (current.Header.Id!=data.SheetId || current.Header.WarehouseId!=data.WarehouseId ||
-            current.Header.DemoData!=data.DemoData || string.IsNullOrWhiteSpace(window.StageId) ||
-            string.IsNullOrWhiteSpace(window.Revision) || window.StageId!=data.StageId ||
+            current.Header.DemoData!=data.DemoData || string.IsNullOrWhiteSpace(window.Revision) ||
+            data.StageId!=window.Revision ||
             window.Revision!=data.Revision) return "count-conflict";
         var ids = current.Items.Select(x=>x.Id).ToHashSet();
         foreach (var entry in data.Values)
             if (entry is null || !ids.Remove(entry.LineId) || !Quantity(entry.Quantity)) return "invalid-count-line";
-        if (ids.Count!=0 && window.RequireComplete) return "count-incomplete";
+        if (ids.Count!=0) return "count-incomplete";
         if (data.Additions.Length!=0 && !window.CanAdd) return "addition-denied";
         var clientIds = new HashSet<Guid>();
         var existing = current.Items.Select(i=>i.Identity()).ToHashSet();

@@ -118,7 +118,7 @@ class CountRepository @Inject constructor(
 
     private fun submissionKey(key: String,sheet: BlindSheet) = UUID.nameUUIDFromBytes(
         gson.toJson(listOf(key,sheet.header.demoData,sheet.header.warehouseId,sheet.header.id,
-            sheet.stageId,sheet.revision)).toByteArray()).toString()
+            sheet.snapshotId,sheet.revision)).toByteArray()).toString()
 
     override fun status(account: AccountSession,sheet: BlindSheet): Flow<String?> = flow {
         val key = owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
@@ -137,7 +137,7 @@ class CountRepository @Inject constructor(
         lock.withLock {
             val key = owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
             val h = sheet.header
-            require(h in headers(key) && sheet.canSubmit && sheet.requireComplete != null)
+            require(h in headers(key) && !sheet.revision.isNullOrBlank())
             val partition = partitionKey(key,sheet)
             val counts = physicalSnapshot(sheet.items.map { it.id },
                 db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity })
@@ -151,7 +151,7 @@ class CountRepository @Inject constructor(
                     item.description,requireNotNull(item.unitId),requireNotNull(item.conditionId),item.expiry,
                     counts.getValue(item.id))
             }
-            val body = CountSubmission(id,h.warehouseId,h.id,requireNotNull(sheet.stageId),
+            val body = CountSubmission(id,h.warehouseId,h.id,requireNotNull(sheet.snapshotId),
                 requireNotNull(sheet.revision),h.demoData,Instant.now().toString(),existing,added)
             outbox.enqueue(OutboxEntry.warehouse(key,TransactionKind.INVENTORY_COUNT,gson.toJson(body)).copy(id=id))
         }

@@ -15,7 +15,10 @@ data class BlindSheet(val header: CountHeader, val items: List<BlindLine>,
     val catalogue: List<BlindLine>? = null,val units: List<CountReference>? = null,
     val conditions: List<CountReference>? = null,val revision: String? = null,
     val stageId: String? = null,val canSubmit: Boolean = false,
-    val requireComplete: Boolean? = null,val canAdd: Boolean = false)
+    val canAdd: Boolean = false) {
+    // A revision identifies a blind sheet even before a processing window is available.
+    val snapshotId: String? get() = stageId?.takeIf { it.isNotBlank() } ?: revision
+}
 
 data class CountValue(val lineId: Long,val quantity: String)
 data class NewCountValue(val clientId: String,val referenceId: Long,val code: String?,val name: String,

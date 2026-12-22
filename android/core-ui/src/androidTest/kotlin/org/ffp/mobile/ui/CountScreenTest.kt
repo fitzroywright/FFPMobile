@@ -74,9 +74,14 @@ class CountScreenTest {
         val header = CountHeader(3,2,"North","007","Cycle A",null,"2026-12-01",100)
         val sheet = BlindSheet(header,(1L..100L).map {
             BlindLine(it,"00" + it,if (it == 1L) "Rice" else "Box $it","Description","kg","Good","2028-04-01",code = "00" + it)
-        })
+        },revision = "revision-1")
+        var queued = 0
         val values = mutableMapOf<Long,String>()
         val source = object: DraftSource {
+            override suspend fun submit(account: AccountSession,sheet: BlindSheet) {
+                assertEquals("revision-1",sheet.snapshotId)
+                queued++
+            }
             override suspend fun read(account: AccountSession,online: Boolean,selected: CountHeader?) =
                 DraftView(listOf(header),if (selected == null) null else sheet,values.toMap(),!online)
             override suspend fun record(account: AccountSession,sheet: BlindSheet,line: Long,value: String) {
@@ -110,5 +115,9 @@ class CountScreenTest {
         compose.onNodeWithText("Rice").assertExists()
         compose.onNodeWithText("Box 2").assertDoesNotExist()
         compose.runOnIdle { assertEquals(mapOf(1L to "0",2L to "42.75"),values) }
+        compose.onNodeWithText("Submit for Processing").performClick()
+        compose.onNodeWithText("Defaulted to zero 98",substring = true).assertExists()
+        compose.onNodeWithText("Confirm").assertIsEnabled().performClick()
+        compose.runOnIdle { assertEquals(1,queued) }
     }
 }

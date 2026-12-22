@@ -399,7 +399,7 @@ public sealed class WarehouseTests
         public string Revision = "r1";
         private CountReceipt? receipt;
         public Task<CountWindow?> WindowAsync(CountActor actor,BlindSheet sheet,CancellationToken ct) =>
-            Task.FromResult<CountWindow?>(new("window",Revision,true,false,Applied));
+            Task.FromResult<CountWindow?>(new(Revision,false,Applied));
         public Task<CountReceipt?> ReceiptAsync(CountActor actor,long warehouse,long sheet,Guid id,CancellationToken ct) =>
             Task.FromResult(receipt?.SubmissionId == id ? receipt : null);
         public Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission snapshot,CountWrites writes,CancellationToken ct)
@@ -423,7 +423,7 @@ public sealed class WarehouseTests
         using var tablet = await host.ApproveAsync();
         var session = await tablet.Api.LoginAsync(Origin,"alice",Password);
         const string path="/api/warehouses/1/stock-counts/7/submissions";
-        var payload=new CountSubmission(1,Guid.NewGuid(),1,7,"window","r1",false,
+        var payload=new CountSubmission(1,Guid.NewGuid(),1,7,"r1","r1",false,
             DateTimeOffset.UtcNow,[new(8,"0")],[]);
         async Task<HttpResponseMessage> Send(CountSubmission data)
         {

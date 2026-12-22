@@ -29,8 +29,8 @@ public sealed class StockCountTests
         var line = new BlindLine(1,null,"Soap","Blue","Box","Good",null,2,3,"0003");
         var current = new BlindSheet(new(5,2,"North","001","Test",null,null,1),[line],
             [line],[new(2,"Box"),new(4,"Each")],[new(3,"Good")]);
-        var window = new CountWindow("opaque-id","rev",true,true);
-        var submission = new CountSubmission(1,Guid.NewGuid(),2,5,"opaque-id","rev",false,
+        var window = new CountWindow("rev",true);
+        var submission = new CountSubmission(1,Guid.NewGuid(),2,5,"rev","rev",false,
             DateTimeOffset.UtcNow,[new(1,"0")],[]);
         string? Check(CountSubmission data) => CountValidation.Validate(current,window,data,20);
         Assert.Null(Check(submission));

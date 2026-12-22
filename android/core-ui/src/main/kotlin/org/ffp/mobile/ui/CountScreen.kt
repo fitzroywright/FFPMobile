@@ -76,15 +76,15 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
     var submitting by remember(selected) { mutableStateOf(false) }
     var submitError by remember(selected) { mutableStateOf(false) }
     val receipt by produceState<String?>(null,sheet,account) {
-        if (sheet?.canSubmit == true) source.status(account,sheet).collect { value = it }
+        value = null
+        if (sheet != null && !sheet.revision.isNullOrBlank()) source.status(account,sheet).collect { value = it }
     }
     val locked = submitting || receipt != null
     if (confirming && sheet != null) {
         val missing = sheet.items.size-edits.size
         val added = sheet.items.count { it.clientId != null }
         val issue = when {
-            !sheet.canSubmit || sheet.stageId.isNullOrBlank() || sheet.revision.isNullOrBlank() ||
-                sheet.requireComplete == null -> "FFP Manager has not authorized a counting stage and submission policy."
+            sheet.revision.isNullOrBlank() -> "Refresh this sheet online before submitting."
             !safe -> "Finish saving valid quantities first."
             sheet.items.isEmpty() -> "This sheet has no items."
             else -> null
@@ -95,7 +95,8 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                 Text("Existing lines " + sheet.header.lines + " · Added " + added)
                 Text("Entered " + edits.size + " · Defaulted to zero " + missing)
                 if (missing > 0) Text("Untouched lines will be submitted as zero.")
-                Text(issue ?: "Queue this snapshot for FFP Manager?")
+                Text(issue ?: if (sheet.canSubmit) "Queue this snapshot for FFP Manager?"
+                    else "Processing is unavailable. Queue for automatic retry? This locks the draft until reviewed.")
             } },confirmButton = { TextButton(enabled = issue == null && !locked,onClick = {
                 confirming = false
                 submitting = true

@@ -97,8 +97,8 @@ public static partial class WarehouseEndpoints
             return Results.Ok(result with {
                 Catalogue = canAdd ? result.Catalogue : null, Units = canAdd ? result.Units : null,
                 Conditions = canAdd ? result.Conditions : null,
-                CanAdd = canAdd && (window?.CanAdd ?? true), CanSubmit = window != null, RequireComplete = window?.RequireComplete,
-                StageId = window?.StageId, Revision = window?.Revision ?? result.Revision });
+                CanAdd = canAdd && (window?.CanAdd ?? true), CanSubmit = window?.AcceptedSubmissions is >= 0, RequireComplete = true,
+                StageId = window?.Revision, Revision = window?.Revision ?? result.Revision });
         }).WithMetadata(new CountDraft()).Produces<BlindSheet>();
         group.MapGet("", async (HttpContext http) =>
         {
