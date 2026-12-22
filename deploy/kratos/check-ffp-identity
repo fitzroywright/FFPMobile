@@ -3,12 +3,19 @@
 set -euo pipefail
 umask 077
 [[ $EUID != 0 ]] || { echo 'Run as your own login without sudo.'; exit 2; }
+tls=(-Nm)
+if (( $# )); then
+    [[ $# == 1 && $1 == --trust-ffp-test-once ]] || { echo "Usage: bash check-ffp-identity [--trust-ffp-test-once]" >&2; exit 2; }
+    echo "FFP read-only diagnostic only. TLS encryption required. SQL certificate verification skipped for this invocation." >&2
+    tls+=(-C)
+fi
 tmp=$(mktemp -d)
 export KRB5CCNAME="FILE:$tmp/ticket"
 trap 'kdestroy 2>/dev/null || true; rmdir "$tmp" || true' EXIT
 kinit -l 5m FWright@FFTPJ.LOCAL
-/opt/mssql-tools18/bin/sqlcmd -E -Nm -S tcp:jmdb01.fftpj.local,1433 -d FFP -K ReadOnly -b -l 8 -t 10 -W -Q "
+/opt/mssql-tools18/bin/sqlcmd -E "${tls[@]}" -S tcp:jmdb01.fftpj.local,1433 -d FFP -K ReadOnly -b -l 8 -t 10 -W -Q "
 SET NOCOUNT ON;
+IF ISNULL(CONVERT(nvarchar(40),CONNECTIONPROPERTY('auth_scheme')),'') <> 'KERBEROS' THROW 50002, 'Kerberos required', 1;
 IF DB_NAME() <> 'FFP' THROW 50000, 'FFP test database required', 1;
 SELECT u.UserName, u.IsActive, CASE WHEN EXISTS (
  SELECT 1 FROM PermissionPolicyUserUsers_PermissionPolicyRoleRoles l
