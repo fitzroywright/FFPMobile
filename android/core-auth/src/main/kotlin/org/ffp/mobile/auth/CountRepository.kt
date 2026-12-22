@@ -23,16 +23,37 @@ import java.time.Instant
 import javax.inject.Inject
 import javax.inject.Singleton
 
+data class RetainedCount(val item: BlindLine,val quantity: String)
+
 data class DraftView(val headers: List<CountHeader>, val sheet: BlindSheet?, val quantities: Map<Long,String>,
-    val cached: Boolean,val progress: Map<Long,Pair<Int,Int>> = emptyMap())
+    val cached: Boolean,val progress: Map<Long,Pair<Int,Int>> = emptyMap(),
+    val states: Map<Long,CountState> = emptyMap(),val localStatus: Map<Long,String> = emptyMap(),
+    val retained: List<RetainedCount> = emptyList())
 
 interface DraftSource {
-    fun status(account: AccountSession,sheet: BlindSheet): Flow<String?> = flowOf(null)
-    suspend fun submit(account: AccountSession,sheet: BlindSheet): Unit = error("Processing unavailable")
+    fun status(account: AccountSession,sheet: BlindSheet): Flow<String?>
+    suspend fun submit(account: AccountSession,sheet: BlindSheet)
     suspend fun read(account: AccountSession, online: Boolean, selected: CountHeader?): DraftView
-    suspend fun add(account: AccountSession,sheet: BlindSheet,line: BlindLine,quantity: String): Unit =
-        error("Draft additions unavailable")
+    suspend fun add(account: AccountSession,sheet: BlindSheet,line: BlindLine,quantity: String)
     suspend fun record(account: AccountSession, sheet: BlindSheet, line: Long, value: String)
+    suspend fun returnSheet(account: AccountSession,state: CountState,reason: String)
+    suspend fun revise(account: AccountSession,sheet: BlindSheet)
+}
+
+internal fun countIssue(code: Int) = when(code) {
+    409 -> "Sheet changed. Refresh and review retained counts."
+    403 -> "Count permission denied. Check warehouse access."
+    413 -> "Sheet exceeds the submission limit."
+    422 -> "Check quantities, units, conditions and added items."
+    else -> "Submission rejected. Review the saved draft."
+}
+
+private fun OutboxEntry.label() = when(stage) {
+    TransactionStage.ACCEPTED,TransactionStage.APPROVED -> "Submitted · accepted by FFP Manager"
+    TransactionStage.POSTED -> "Posted"
+    TransactionStage.CONFLICT -> "Conflict · "+(issue ?: countIssue(409))
+    TransactionStage.REJECTED -> "Rejected · "+(issue ?: countIssue(400))
+    else -> "Pending synchronization"
 }
 
 internal fun validPhysical(value: String) = value.isEmpty() ||
@@ -98,6 +119,7 @@ class CountRepository @Inject constructor(
                         receipt.revision != body.revision || receipt.processedAt.isNullOrBlank() ||
                         receipt.addedIds?.keys != body.additions.map { it.clientId }.toSet())
                         throw IOException("Receipt mismatch")
+                    db.store(Download(key+"\nreceipt\n"+entry.id,body.warehouseId,body.sheetId,gson.toJson(receipt).toByteArray()))
                     return ServerReceipt(entry.id,entry.serverRevision+1,TransactionStage.ACCEPTED)
                 } catch (e: HttpException) {
                     val state = when(e.code()) {
@@ -105,7 +127,7 @@ class CountRepository @Inject constructor(
                         400,403,413,422 -> TransactionStage.REJECTED
                         else -> throw IOException("Processing unavailable")
                     }
-                    return ServerReceipt(entry.id,entry.serverRevision+1,state,"HTTP " + e.code())
+                    return ServerReceipt(entry.id,entry.serverRevision+1,state,countIssue(e.code()))
                 }
             }
         }
@@ -113,24 +135,83 @@ class CountRepository @Inject constructor(
         if (!account.offline) scheduler.requestSync()
     }
 
-    private fun partitionKey(key: String,sheet: BlindSheet) = key + "\n" + sheet.header.demoData +
-        (sheet.stageId?.let { "\n" + submissionKey(key,sheet) } ?: "")
+    private fun partitionKey(key: String,sheet: BlindSheet) =
+        key+"\n"+sheet.header.demoData+"\n"+submissionKey(key,sheet)
 
     private fun submissionKey(key: String,sheet: BlindSheet) = UUID.nameUUIDFromBytes(
         gson.toJson(listOf(key,sheet.header.demoData,sheet.header.warehouseId,sheet.header.id,
             sheet.snapshotId,sheet.revision)).toByteArray()).toString()
 
+    private fun transactionSlot(key: String,s: BlindSheet) = key+"\nattempt\n"+submissionKey(key,s)
+
+    private suspend fun transactionId(key: String,s: BlindSheet): String {
+        val h=s.header
+        val slot=transactionSlot(key,s)
+        db.load(slot,h.warehouseId,h.id)?.let { return it.decodeToString() }
+        // Earlier releases used a deterministic submission ID. Keep it for pending retries.
+        val legacy=submissionKey(key,s)
+        val id=if (mobile.get().outbox().watchCount(legacy,key).first()!=null) legacy else UUID.randomUUID().toString()
+        db.store(Download(slot,h.warehouseId,h.id,id.toByteArray()))
+        return id
+    }
+
+    private suspend fun editable(key: String,s: BlindSheet) {
+        val h=s.header
+        val id=transactionId(key,s)
+        check(mobile.get().outbox().watchCount(id,key).first()==null)
+        val latest=db.load(key+"\nlatest\n"+h.demoData,h.warehouseId,h.id)?.decodeToString()
+        check(latest==null || latest==partitionKey(key,s))
+    }
+
+    override suspend fun revise(account: AccountSession,sheet: BlindSheet) = withContext(Dispatchers.IO) {
+        lock.withLock {
+            val key=owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
+            val h=sheet.header
+            require(h in headers(key))
+            val old=mobile.get().outbox().watchCount(transactionId(key,sheet),key).first()
+            require(old?.stage==TransactionStage.REJECTED || old?.stage==TransactionStage.CONFLICT)
+            db.store(Download(transactionSlot(key,sheet),h.warehouseId,h.id,UUID.randomUUID().toString().toByteArray()))
+        }
+    }
+
+    override suspend fun returnSheet(account: AccountSession,state: CountState,reason: String) {
+        require(!account.offline && state.canReturn && !state.closed && reason.isNotBlank() && reason.length<=400)
+        val origin=requireNotNull(privateEndpoint(settings.endpoint()))
+        owner(account,origin)
+        val token=credentials.accessToken()?.takeIf { it.first==origin } ?: throw InventoryDenied()
+        val client=api.create(origin,MockSignIn.localTrust(context,origin),installation::headers)
+        val auth="Bearer "+token.second
+        if (client.validate(auth).accountId!=account.accountId) throw InventoryDenied()
+        val response=client.returnCount(auth,state.warehouseId,state.sheetId,requireNotNull(state.submissionId),CountReturn(reason.trim()))
+        if (!response.isSuccessful) throw HttpException(response)
+    }
+
+    private suspend fun locallySaved(key: String,h: CountHeader): OutboxEntry? {
+        val id=db.load(key+"\nlastSubmission\n"+h.demoData,h.warehouseId,h.id)?.decodeToString() ?: return null
+        return mobile.get().outbox().watchCount(id,key).first()
+    }
+
+    private suspend fun retained(key: String,h: CountHeader,partition: String): List<RetainedCount> {
+        val previous=db.load(partition,h.warehouseId,h.id)?.let {
+            gson.fromJson(it.decodeToString(),BlindSheet::class.java)
+        } ?: return emptyList()
+        if (previous.header.demoData!=h.demoData || previous.header.warehouseId!=h.warehouseId ||
+            previous.header.id!=h.id) return emptyList()
+        val entry=mobile.get().outbox().watchCount(transactionId(key,previous),key).first()
+        if (entry?.stage==TransactionStage.ACCEPTED || entry?.stage==TransactionStage.POSTED) return emptyList()
+        val counts=db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity }
+        val additions=db.additions(partition,h.warehouseId,h.id).map {
+            gson.fromJson(it.decodeToString(),BlindLine::class.java)
+        }
+        return (previous.items+additions).mapNotNull { line ->
+            counts[line.id]?.let { RetainedCount(line,it) }
+        }
+    }
+
     override fun status(account: AccountSession,sheet: BlindSheet): Flow<String?> = flow {
-        val key = owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
-        emitAll(mobile.get().outbox().watchCount(submissionKey(key,sheet),key).map { entry ->
-            when(entry?.stage) {
-                null -> null
-                TransactionStage.ACCEPTED -> "Processed by FFP Manager"
-                TransactionStage.CONFLICT -> "Conflict · draft retained for review"
-                TransactionStage.REJECTED -> "Rejected · draft retained for review"
-                else -> "Pending synchronization"
-            }
-        })
+        val key=owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
+        val id=lock.withLock { transactionId(key,sheet) }
+        emitAll(mobile.get().outbox().watchCount(id,key).map { it?.label() })
     }.flowOn(Dispatchers.IO)
 
     override suspend fun submit(account: AccountSession,sheet: BlindSheet) = withContext(Dispatchers.IO) {
@@ -138,10 +219,11 @@ class CountRepository @Inject constructor(
             val key = owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
             val h = sheet.header
             require(h in headers(key) && !sheet.revision.isNullOrBlank())
+            editable(key,sheet)
             val partition = partitionKey(key,sheet)
             val counts = physicalSnapshot(sheet.items.map { it.id },
                 db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity })
-            val id = submissionKey(key,sheet)
+            val id = transactionId(key,sheet)
             val existing = sheet.items.filter { it.clientId == null }.mapNotNull { item ->
                 counts[item.id]?.let { CountValue(item.id,it) }
             }
@@ -153,6 +235,7 @@ class CountRepository @Inject constructor(
             }
             val body = CountSubmission(id,h.warehouseId,h.id,requireNotNull(sheet.snapshotId),
                 requireNotNull(sheet.revision),h.demoData,Instant.now().toString(),existing,added)
+            db.store(Download(key+"\nlastSubmission\n"+h.demoData,h.warehouseId,h.id,id.toByteArray()))
             outbox.enqueue(OutboxEntry.warehouse(key,TransactionKind.INVENTORY_COUNT,gson.toJson(body)).copy(id=id))
         }
     }
@@ -163,6 +246,10 @@ class CountRepository @Inject constructor(
                 val origin = requireNotNull(privateEndpoint(settings.endpoint()))
                 val key = owner(account,origin)
                 var list = headers(key)
+                val stateKey = key+"\ncount-status"
+                var states = db.load(stateKey,0,0)?.let {
+                    gson.fromJson(it.decodeToString(),Array<CountState>::class.java).associateBy { s -> s.sheetId }
+                }.orEmpty()
                 var fresh: BlindSheet? = null
                 var cached = true
                 if (!account.offline && canReachInventory(origin,online)) {
@@ -170,58 +257,98 @@ class CountRepository @Inject constructor(
                         val token = credentials.accessToken()?.takeIf { it.first == origin } ?: throw InventoryDenied()
                         val client = api.create(origin,MockSignIn.localTrust(context,origin),installation::headers)
                         val auth = "Bearer " + token.second
-                        list = client.countSheets(auth)
-                        require(list.all { it.id > 0 && it.warehouseId > 0 })
-                        db.store(Download(key,0,0,gson.toJson(list).toByteArray()))
-                        if (selected != null && list.any { it.id == selected.id && it.warehouseId == selected.warehouseId })
-                            fresh = client.countSheet(auth,selected.warehouseId,selected.id)
-                        cached = false
+                        if (client.validate(auth).accountId!=account.accountId) throw InventoryDenied()
+                        val available = client.countSheets(auth)
+                        require(available.all { it.id > 0 && it.warehouseId > 0 })
+                        val updated=try { client.countStates(auth) }
+                        catch (e: HttpException) {
+                            if (e.code()!=404 && e.code()!=503) throw e
+                            // A reader-only Bridge still supplies authorized, unposted sheets.
+                            available.map { CountState(it.warehouseId,it.id,it.number,"Status unavailable",null,0,null,false,false) }
+                        }
+                        states=updated.associateBy { it.sheetId }
+                        list=available.filter { h -> states[h.id]?.let { it.warehouseId==h.warehouseId && !it.closed }==true }
+                        db.storeList(Download(key,0,0,gson.toJson(list).toByteArray()),
+                            Download(stateKey,0,0,gson.toJson(updated).toByteArray()))
+                        cached=false
+                        if (selected!=null && list.any { it.id==selected.id && it.warehouseId==selected.warehouseId })
+                            fresh=client.countSheet(auth,selected.warehouseId,selected.id)
                     } catch (e: HttpException) {
-                        if (e.code() in listOf(401,403,404)) {
-                            db.store(Download(key,0,0,"[]".toByteArray()))
+                        if (e.code() in listOf(401,403)) {
+                            db.storeList(Download(key,0,0,"[]".toByteArray()),Download(stateKey,0,0,"[]".toByteArray()))
                             throw InventoryDenied()
                         }
-                        throw e
+                        if (e.code()==404 || e.code()==409) throw SheetChanged()
+                        if (e.code()<500) throw e
+                        cached=true
                     } catch (_: IOException) { cached = true }
                 }
-                if (selected == null) {
-                    val progress = db.progress(key + "\n" + (list.firstOrNull()?.demoData ?: false))
+                if (selected==null || states[selected.id]?.closed==true) {
+                    val mode=list.firstOrNull()?.demoData ?: false
+                    val progress=(db.progress(key+"\n"+mode)+db.currentProgress(key+"\nlatest\n"+mode))
                         .associate { it.sheet to (it.counted to it.added) }
-                    return@withLock DraftView(list,null,emptyMap(),cached,progress)
+                    val local=list.filter { it.id in progress }.mapNotNull { h ->
+                        locallySaved(key,h)?.let { e ->
+                            if (e.stage==TransactionStage.ACCEPTED && states[h.id]?.status=="Returned") null
+                            else h.id to e.label()
+                        }
+                    }.toMap()
+                    return@withLock DraftView(list,null,emptyMap(),cached,progress,states,local)
                 }
-                val h = list.singleOrNull { it.id == selected.id && it.warehouseId == selected.warehouseId }
-                    ?: error("Sheet no longer available")
-                if (h.demoData != selected.demoData) throw SheetChanged()
-                // Keep the original v1 download with its quantities when a stage opens.
-                val latestKey = key + "\nlatest\n" + h.demoData
-                val partition = fresh?.let { partitionKey(key,it) }
-                    ?: db.load(latestKey,h.warehouseId,h.id)?.decodeToString()
-                    ?: (key + "\n" + h.demoData)
-                val old = db.load(partition,h.warehouseId,h.id)?.let {
-                    gson.fromJson(it.decodeToString(),BlindSheet::class.java)
+                val h=list.singleOrNull { it.id==selected.id && it.warehouseId==selected.warehouseId }
+                    ?: throw SheetChanged()
+                if (h.demoData!=selected.demoData) throw SheetChanged()
+                val latestKey=key+"\nlatest\n"+h.demoData
+                val legacy=key+"\n"+h.demoData
+                val last=db.load(latestKey,h.warehouseId,h.id)?.decodeToString() ?: legacy
+                val raw=fresh ?: db.load(last,h.warehouseId,h.id)?.let { gson.fromJson(it.decodeToString(),BlindSheet::class.java) } ?: error("Sheet not downloaded")
+                val partition=partitionKey(key,raw)
+                val firstDownload=db.load(partition,h.warehouseId,h.id)==null
+                val sheet=raw
+                if (sheet.header!=h) throw SheetChanged()
+                require(sheet.items.size==h.lines && sheet.items.distinctBy { it.id }.size==h.lines)
+                val archiveKey=key+"\nretained\n"+h.demoData
+                val prior=if (last!=partition) last else db.load(archiveKey,h.warehouseId,h.id)?.decodeToString()
+                val retained=if (prior!=null && prior!=partition) retained(key,h,prior) else emptyList()
+                if (last!=partition && retained.isNotEmpty())
+                    db.store(Download(archiveKey,h.warehouseId,h.id,last.toByteArray()))
+                if (fresh!=null || last!=partition) {
+                    val seed=mutableListOf<PhysicalCount>()
+                    val state=states[h.id]
+                    if (firstDownload && state?.status=="Returned" && state.submissionId!=null) {
+                        // Only the original employee on this device can recover their own returned quantities.
+                        val entry=mobile.get().outbox().watchCount(requireNotNull(state.submissionId),key).first()
+                        if (entry!=null && entry.stage==TransactionStage.ACCEPTED) {
+                            val body=gson.fromJson(entry.payload,CountSubmission::class.java)
+                            if (body.demoData==h.demoData && body.sheetId==h.id && body.warehouseId==h.warehouseId) {
+                                val byId=body.values.associate { it.lineId to it.quantity }
+                                val returned=body.additions.associateBy { it.clientId }
+                                val mappings=db.load(key+"\nreceipt\n"+entry.id,h.warehouseId,h.id)?.let {
+                                    gson.fromJson(it.decodeToString(),CountReceipt::class.java).addedIds
+                                }.orEmpty().entries.associate { it.value to it.key }
+                                for (line in sheet.items) {
+                                    val qty=byId[line.id] ?: returned[mappings[line.id]]?.quantity ?: continue
+                                    seed.add(PhysicalCount(partition,h.warehouseId,h.id,line.id,qty))
+                                }
+                            }
+                        }
+                    }
+                    val legacySource=if (firstDownload && last==legacy) db.load(last,h.warehouseId,h.id)?.let {
+                        gson.fromJson(it.decodeToString(),BlindSheet::class.java)
+                    } else null
+                    val migrate=legacySource!=null && legacySource.header==h && legacySource.stageId==sheet.stageId &&
+                        (legacySource.revision==sheet.revision || (legacySource.revision==null &&
+                            legacySource.items==sheet.items.map { it.copy(unitId=null,conditionId=null,code=null,codes=null) }))
+                    db.storeSnapshot(Download(partition,h.warehouseId,h.id,gson.toJson(sheet).toByteArray()),
+                        Download(latestKey,h.warehouseId,h.id,partition.toByteArray()),seed,if (migrate) legacy else null)
                 }
-                val sheet = fresh ?: old ?: error("Sheet not downloaded")
-                val values = db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity }
-                val added = db.additions(partition,h.warehouseId,h.id).map {
+                val values=db.counts(partition,h.warehouseId,h.id).associate { it.line to it.quantity }
+                val added=db.additions(partition,h.warehouseId,h.id).map {
                     gson.fromJson(it.decodeToString(),BlindLine::class.java)
                 }
-                if (sheet.header != h) throw SheetChanged()
-                if (values.isNotEmpty() || added.isNotEmpty()) {
-                    if (old == null || old.stageId != sheet.stageId ||
-                        (old.revision != null && old.revision != sheet.revision)) throw SheetChanged()
-                    // Preserve version 1 drafts only against identical prepared lines.
-                    if (old.revision == null && old.items != sheet.items.map {
-                        it.copy(unitId=null,conditionId=null,code=null,codes=null)
-                    }) throw SheetChanged()
-                    if (added.any { draft -> sheet.items.any { it.sameStock(draft) } }) throw SheetChanged()
-                }
-                require(sheet.items.size == h.lines && sheet.items.distinctBy { it.id }.size == h.lines)
-                if (fresh != null) {
-                    val payload = gson.toJson(sheet).toByteArray()
-                    db.store(Download(partition,h.warehouseId,h.id,payload))
-                    db.store(Download(latestKey,h.warehouseId,h.id,partition.toByteArray()))
-                }
-                DraftView(list,sheet.copy(items=sheet.items+added),values,cached)
+                val label=if (retained.isNotEmpty() && retained.all { values[it.item.id]==it.quantity })
+                    emptyList() else retained
+                DraftView(list,sheet.copy(items=sheet.items+added),values,cached,states=states,retained=label)
             }
         }
 
@@ -233,6 +360,7 @@ class CountRepository @Inject constructor(
             require(sheet.units.orEmpty().any { it.id == line.unitId } && sheet.conditions.orEmpty().any { it.id == line.conditionId })
             require(sheet.catalogue.orEmpty().any { it.id == line.referenceId && it.name == line.name && it.description == line.description && it.code == line.code })
             require(sheet.items.none { it.sameStock(line) })
+            editable(key,sheet)
             val partition = partitionKey(key,sheet)
             require(db.additions(partition,h.warehouseId,h.id).none {
                 gson.fromJson(it.decodeToString(),BlindLine::class.java).sameStock(line)
@@ -247,6 +375,7 @@ class CountRepository @Inject constructor(
             val key = owner(account,requireNotNull(privateEndpoint(settings.endpoint())))
             val h = sheet.header
             require(validPhysical(value) && h in headers(key) && sheet.items.any { it.id == line })
+            editable(key,sheet)
             val partition = partitionKey(key,sheet)
             if (value.isEmpty()) db.clear(partition,h.warehouseId,h.id,line)
             else db.save(PhysicalCount(partition,h.warehouseId,h.id,line,value))

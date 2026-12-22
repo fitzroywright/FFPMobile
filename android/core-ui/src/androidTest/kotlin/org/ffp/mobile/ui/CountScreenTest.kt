@@ -69,6 +69,16 @@ class CountScreenTest {
         compose.onNodeWithText("Code could not be verified",substring=true).assertExists()
     }
 
+    @Test fun postedAndLockedAreReadOnly() {
+        val posted=CountState(1,3,"003","Posted",null,1,null,true,false)
+        val locked=posted.copy(sheetId=4,number="004",posted=false,locked=true,status="Locked")
+        compose.setContent { ClosedSheets(listOf(posted,locked)) }
+        compose.onNodeWithText("Posted or locked (2)").performClick()
+        compose.onNodeWithText("003 · Posted").assertExists()
+        compose.onNodeWithText("004 · Locked").assertExists()
+        compose.onNodeWithText("Submit for Processing").assertDoesNotExist()
+    }
+
     @Test fun blindDraft() {
         val account = AccountSession("Tester",Instant.now().plusSeconds(600),setOf("stock-counts"),accountId="tester")
         val header = CountHeader(3,2,"North","007","Cycle A",null,"2026-12-01",100)
@@ -78,6 +88,10 @@ class CountScreenTest {
         var queued = 0
         val values = mutableMapOf<Long,String>()
         val source = object: DraftSource {
+            override fun status(account: AccountSession,sheet: BlindSheet) = kotlinx.coroutines.flow.flowOf<String?>(null)
+            override suspend fun returnSheet(account: AccountSession,state: CountState,reason: String) = fail("Unexpected return")
+            override suspend fun revise(account: AccountSession,sheet: BlindSheet) = fail("Unexpected correction")
+            override suspend fun add(account: AccountSession,sheet: BlindSheet,line: BlindLine,quantity: String) = fail("Unexpected addition")
             override suspend fun submit(account: AccountSession,sheet: BlindSheet) {
                 assertEquals("revision-1",sheet.snapshotId)
                 queued++

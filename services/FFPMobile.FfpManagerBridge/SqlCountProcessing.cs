@@ -10,7 +10,7 @@ namespace FFPMobile.FfpManagerBridge;
 public sealed class CountConflict : Exception;
 public sealed class CountDenied : Exception;
 
-public sealed class SqlCountProcessing(
+public sealed partial class SqlCountProcessing(
     Func<CancellationToken,Task<string>> connection, IWarehousePermissionSource permissions,
     bool localTest = false) : ICountProcessing
 {
@@ -48,12 +48,10 @@ public sealed class SqlCountProcessing(
     public async Task<CountWindow?> WindowAsync(CountActor actor,BlindSheet sheet,CancellationToken ct)
     {
         if (sheet.Revision is null || !await Allowed(actor,sheet.Header.WarehouseId,ct)) return null;
-        await using var db = await OpenAsync(ct);
-        using var cmd = db.CreateCommand();
-        cmd.CommandText = "SELECT COUNT_BIG(*) FROM dbo.CountSheetSubmissions WHERE CountSheetID=@sheet";
-        cmd.Parameters.Add("@sheet",SqlDbType.BigInt).Value=sheet.Header.Id;
-        return new(sheet.Revision,(await permissions.CountAdditionWarehousesAsync(actor.Employee,ct))
-            .Contains(sheet.Header.WarehouseId), (long)(await cmd.ExecuteScalarAsync(ct))!);
+        var state=(await StatesAsync([sheet.Header.WarehouseId],sheet.Header.Id,sheet.Header.DemoData,ct)).SingleOrDefault();
+        if (state is null || state.Locked || state.Posted) throw new CountConflict();
+        return new(state.Revision(sheet.Revision),(await permissions.CountAdditionWarehousesAsync(actor.Employee,ct))
+            .Contains(sheet.Header.WarehouseId),state.Sequence);
     }
 
     public async Task<CountReceipt?> ReceiptAsync(CountActor actor,long warehouse,long sheet,Guid id,CancellationToken ct)
@@ -116,8 +114,11 @@ public sealed class SqlCountProcessing(
         var current=await ManagerInventoryReader.ReadLockedAsync(db,tx,data.WarehouseId,data.SheetId,ct)
             ?? throw new CountConflict();
         current=current with { Header=current.Header with { DemoData=data.DemoData } };
+        var state=(await States(db,tx,[data.WarehouseId],data.SheetId,data.DemoData,ct)).SingleOrDefault();
+        if (state is null || state.Posted || state.Locked || state.Sequence!=writes.ExpectedPriorSubmissions)
+            throw new CountConflict();
         if (current.Revision==null || CountValidation.Validate(current,
-            new(current.Revision,canAdd,writes.ExpectedPriorSubmissions),data,50000)!=null) throw new CountConflict();
+            new(state.Revision(current.Revision),canAdd,state.Sequence),data,50000)!=null) throw new CountConflict();
 
         var xml=new XElement("sheet",
             data.Values.Select(x=>new XElement("item",new XAttribute("id",x.LineId),

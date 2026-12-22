@@ -45,7 +45,7 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
             1 -> locate(found.single())
             0 -> {
                 if (!sheet.canAdd) { message = "No matching count line. Additions are not authorized."; return }
-                val refs = codeLines(sheet.catalogue.orEmpty(),code).distinctBy { listOf(it.name,it.description,it.unitId,it.conditionId,it.expiry) }
+                val refs = codeLines(sheet.catalogue.orEmpty(),code)
                 when (refs.size) {
                     0 -> message = if (offline || sheet.catalogue == null)
                         "Code could not be verified. Refresh online or search downloaded items."
@@ -84,7 +84,7 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
         AlertDialog(onDismissRequest = { matches = null },title = { Text("Select count line") },text = {
             LazyColumn(Modifier.heightIn(max = 350.dp)) {
                 items(rows) { row ->
-                    Text(row.identification() + " · Count " + (quantities[row.id] ?: "0"),
+                    Text(row.identification() + " · Line " + row.id + " · Count " + (quantities[row.id] ?: "Uncounted"),
                         Modifier.fillMaxWidth().clickable { matches = null; locate(row) }.padding(vertical = 14.dp))
                     HorizontalDivider()
                 }
@@ -102,7 +102,7 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
                 if (rows.isEmpty()) Text(if (offline) "No downloaded match. Refresh online." else "No matching inventory.")
                 LazyColumn(Modifier.heightIn(max = 300.dp)) {
                     items(rows) { row ->
-                        Text(row.identification(),Modifier.fillMaxWidth().clickable {
+                        Text(row.identification()+" · Ref "+row.id,Modifier.fillMaxWidth().clickable {
                             catalogue = null; selection = row
                         }.padding(vertical = 14.dp))
                         HorizontalDivider()
@@ -129,8 +129,8 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
                 product.description?.let { Text(it) }
                 ReferenceSelector("Unit",sheet.units.orEmpty(),u) { unit = it }
                 ReferenceSelector("Condition",sheet.conditions.orEmpty(),c) { condition = it }
-                OutlinedTextField(expiry,{ expiry = it.take(10) },label = { Text("Expiry (YYYY-MM-DD)") },isError = !dateOk)
-                OutlinedTextField(quantity,{ quantity = it.take(40) },placeholder = { Text("0") },label = { Text("Count") },singleLine = true,
+                OutlinedTextField(expiry,{ expiry = it },label = { Text("Expiry (YYYY-MM-DD)") },isError = !dateOk)
+                OutlinedTextField(quantity,{ if (it.length<=40) quantity = it },placeholder = { Text("0") },label = { Text("Count") },singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                     isError = quantity.isNotBlank() && !valid)
             }
@@ -140,8 +140,12 @@ internal fun CountTools(sheet: BlindSheet, input: String, offline: Boolean, quan
                 val line = product.copy(referenceId = product.id,id = id.leastSignificantBits, clientId = id.toString(),
                     unitId = unit,unit = u?.name,conditionId = condition,condition = c?.name,
                     expiry = expiry.ifEmpty { null })
-                val existing = sheet.items.firstOrNull { it.sameStock(line) }
-                if (existing != null) duplicate = existing else { selection = null; add(line,effectiveQuantity) }
+                val existing = sheet.items.filter { it.sameStock(line) }
+                when (existing.size) {
+                    0 -> { selection=null; add(line,effectiveQuantity) }
+                    1 -> duplicate=existing.single()
+                    else -> { selection=null; matches=existing }
+                }
             }) { Text("Add") }
         },dismissButton = { TextButton(onClick = { selection = null }) { Text("Cancel") } })
     }

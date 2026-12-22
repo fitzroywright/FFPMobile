@@ -393,8 +393,18 @@ public sealed class WarehouseTests
         Assert.Equal(HttpStatusCode.Forbidden,(await Get("stock-counts")).StatusCode);
     }
 
-    private sealed class TestCountOperation : ICountProcessing
+    private sealed class TestCountOperation : ICountProcessing, ICountReview
     {
+        public CountState Review = new(1,7,"007",false,false,Guid.NewGuid(),1,null,null);
+        public Task<List<CountState>> StatesAsync(IReadOnlyList<long> warehouses,long? sheet,bool demo,CancellationToken ct)
+            => Task.FromResult<List<CountState>>(warehouses.Contains(1) ? [Review] : []);
+        public Task ReturnAsync(CountActor actor,long warehouse,long sheet,Guid submission,string reason,bool demo,
+            CancellationToken ct)
+        {
+            if (Review.Posted || Review.Locked || Review.SubmissionId!=submission) throw new CountConflict();
+            Review=Review with { Reason=reason,ReturnedUtc=DateTimeOffset.UtcNow };
+            return Task.CompletedTask;
+        }
         public int Applied;
         public string Revision = "r1";
         private CountReceipt? receipt;
@@ -444,8 +454,42 @@ public sealed class WarehouseTests
         Assert.Equal(HttpStatusCode.Forbidden,(await Send(payload)).StatusCode);
     }
 
+    [Fact]
+    public async Task Returning_requires_a_separate_grant_and_current_submission()
+    {
+        var operation=new TestCountOperation();
+        await using var host=await Host.StartAsync(processing:operation);
+        using var tablet=await host.ApproveAsync();
+        var session=await tablet.Api.LoginAsync(Origin,"alice",Password);
+        async Task<HttpStatusCode> Send(Guid id,string reason)
+        {
+            using var req=tablet.SignedGet($"/api/warehouses/1/stock-counts/7/submissions/{id}/return",
+                session.AccessToken,method:"POST");
+            req.Content=new StringContent(System.Text.Json.JsonSerializer.Serialize(new CountReturn(reason)),
+                System.Text.Encoding.UTF8,"application/json");
+            _=req.Content.Headers.ContentLength;
+            using var response=await host.Http.SendAsync(req);
+            return response.StatusCode;
+        }
+        var id=operation.Review.SubmissionId!.Value;
+        Assert.Equal(HttpStatusCode.Forbidden,await Send(id,"Verify units"));
+        host.Permissions.ReturnAllowed=true;
+        Assert.Equal(HttpStatusCode.UnprocessableEntity,await Send(id," "));
+        Assert.Equal(HttpStatusCode.Conflict,await Send(Guid.NewGuid(),"Verify units"));
+        Assert.Equal(HttpStatusCode.NoContent,await Send(id,"Verify units"));
+        using var request=tablet.SignedGet("/api/warehouses/stock-counts/status",session.AccessToken);
+        using var result=await host.Http.SendAsync(request);
+        Assert.Equal(HttpStatusCode.OK,result.StatusCode);
+        Assert.Contains("Returned",await result.Content.ReadAsStringAsync());
+        operation.Review=operation.Review with { Posted=true };
+        Assert.Equal(HttpStatusCode.Conflict,await Send(id,"Verify units"));
+    }
+
     private sealed class Permissions : IWarehousePermissionSource
     {
+        public bool ReturnAllowed;
+        public Task<IReadOnlyList<long>> CountReturnWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
+            Task.FromResult<IReadOnlyList<long>>(ReturnAllowed ? [1] : []);
         public Task<IReadOnlyList<long>> CountDraftWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>
             Task.FromResult<IReadOnlyList<long>>([1]);
         public Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity identity,CancellationToken ct) =>

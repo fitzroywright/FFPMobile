@@ -31,7 +31,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
                CONVERT(char(10),s.DateCounted,23),
                (SELECT COUNT(*) FROM CountSheetItems l WHERE l.CountSheetID=s.ID AND l.GCRecord IS NULL)
         FROM CountSheets s JOIN Warehouses w ON w.ID=s.WarehouseID
-        WHERE s.GCRecord IS NULL AND ISNULL(s.IsDeleted,0)=0 AND s.IsPosted=0
+        WHERE s.GCRecord IS NULL AND ISNULL(s.IsDeleted,0)=0 AND s.IsPosted=0 AND ISNULL(s.IsInventoryLocked,0)=0
         """;
     private static string? Text(SqlDataReader r,int index) => r.IsDBNull(index) ? null : r.GetValue(index).ToString();
     private static CountHeader Header(SqlDataReader r) => new(Convert.ToInt64(r[0]),Convert.ToInt64(r[1]),
@@ -80,7 +80,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
         }
         cmd.CommandText = """
             SELECT l.ID,l.ProductNo,l.Name,l.Description,u.Name,c.Name,CONVERT(char(10),l.ExpiryDate,23),
-                   l.UnitOfMeasureID,l.ConditionTypeID,l.OptimisticLockField
+                   l.UnitOfMeasureID,l.ConditionTypeID,l.OptimisticLockField,l.Code
             FROM CountSheetItems l
             LEFT JOIN UnitsOfMeasure u ON l.UnitOfMeasureID=u.ID
             LEFT JOIN ConditionTypes c ON l.ConditionTypeID=c.ID
@@ -95,7 +95,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
             {
                 versions.Add(rows.IsDBNull(9) ? null : Convert.ToInt32(rows[9]));
                 items.Add(new(Convert.ToInt64(rows[0]),Text(rows,1),Text(rows,2) ?? "",Text(rows,3),
-                    Text(rows,4),Text(rows,5),Text(rows,6),Key(rows,7),Key(rows,8)));
+                    Text(rows,4),Text(rows,5),Text(rows,6),Key(rows,7),Key(rows,8),Text(rows,10)));
             }
         }
         // Same scope and identity as StockCount.GetInventorySnapshotView. Code is
@@ -139,7 +139,7 @@ public sealed partial class ManagerInventoryReader : ICountSheetReader
             .GroupBy(x => x.Identity()).ToDictionary(g => g.Key,
                 g => g.Select(x => x.Code!).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray());
         return lines.Select(line => {
-            var matches = codes.GetValueOrDefault(line.Identity()) ?? [];
+            var matches = !string.IsNullOrWhiteSpace(line.Code) ? new[] { line.Code } : codes.GetValueOrDefault(line.Identity()) ?? [];
             return line with { Code = matches.Length == 1 ? matches[0] : null, Codes = matches };
         }).ToArray();
     }

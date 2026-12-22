@@ -10,6 +10,36 @@ public static partial class WarehouseEndpoints
         const string path = "/{warehouse:long}/stock-counts/{sheet:long}/submissions";
         var maxLines = Math.Clamp(configuration.GetValue("StockCount:MaxLines",20000),1,50000);
         var maxBytes = Math.Clamp(configuration.GetValue("StockCount:MaxBytes",4194304),8192,8388608);
+        group.MapGet("/stock-counts/status",async (HttpContext http) =>
+        {
+            var scope=Current(http);
+            if (http.RequestServices.GetService<ICountProcessing>() is not ICountReview service)
+                return Error(503,"count-processing-unavailable");
+            var allowed=await http.RequestServices.GetRequiredService<IWarehousePermissionSource>()
+                .CountReturnWarehousesAsync(scope.Actor.Employee,scope.Token);
+            var states=await service.StatesAsync(scope.Ids,null,DemoData(http),scope.Token);
+            return Results.Ok(states.Select(s=>s with { CanReturn=s.Status=="Submitted" && allowed.Contains(s.WarehouseId) }).ToArray());
+        }).WithMetadata(new CountDraft()).Produces<CountState[]>();
+
+        group.MapPost(path+"/{id:guid}/return",async (HttpContext http,long warehouse,long sheet,Guid id) =>
+        {
+            var scope=Current(http);
+            if (http.RequestServices.GetService<ICountProcessing>() is not ICountReview service)
+                return Error(503,"count-processing-unavailable");
+            var permissions=http.RequestServices.GetRequiredService<IWarehousePermissionSource>();
+            if (!(await permissions.CountReturnWarehousesAsync(scope.Actor.Employee,scope.Token)).Contains(warehouse))
+                return Error(403,"return-denied");
+            if (id==Guid.Empty || sheet<=0 || !http.Request.HasJsonContentType() ||
+                http.Request.ContentLength is null or >8192) return Error(400,"invalid-return");
+            CountReturn? input;
+            try { input=await http.Request.ReadFromJsonAsync<CountReturn>(scope.Token); }
+            catch (System.Text.Json.JsonException) { return Error(400,"invalid-return"); }
+            if (input==null || string.IsNullOrWhiteSpace(input.Reason) || input.Reason.Length>400 ||
+                input.Reason.Any(char.IsControl)) return Error(422,"return-reason-required");
+            await service.ReturnAsync(scope.Actor,warehouse,sheet,id,input.Reason.Trim(),DemoData(http),scope.Token);
+            return Results.NoContent();
+        }).WithMetadata(new CountDraft()).Accepts<CountReturn>("application/json").Produces(204);
+
         group.MapGet(path+"/{id:guid}",async (HttpContext http,long warehouse,long sheet,Guid id) =>
         {
             var scope = Current(http);

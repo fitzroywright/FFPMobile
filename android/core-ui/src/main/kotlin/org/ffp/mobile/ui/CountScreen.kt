@@ -51,19 +51,21 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
     val edits = remember(selected,refresh) { mutableStateMapOf<Long,String>() }
     var saving by remember { mutableIntStateOf(0) }
     var active by remember(selected) { mutableStateOf<Long?>(null) }
+    var awaitingStatus by remember(selected,refresh) { mutableStateOf(false) }
     var saved by remember(selected,refresh) { mutableStateOf(false) }
     val failures = remember(selected,refresh) { mutableStateMapOf<Long,Boolean>() }
-    val safe = saving == 0 && failures.isEmpty()
+    val safe = saving == 0 && failures.isEmpty() && !awaitingStatus
     fun back() {
         if (!safe) return
         if (selected == null) close() else selected = null
     }
     BackHandler { back() }
-    LaunchedEffect(online) { if (online && view?.cached == true && safe && selected == null) refresh++ }
+    LaunchedEffect(online) { if (online && view?.cached == true && safe && !account.offline) refresh++ }
     LaunchedEffect(input) { delay(160); search = input.trim() }
     LaunchedEffect(account,selected,refresh) {
         try {
             val result = source.read(account,online,selected)
+            if (selected!=null && result.sheet==null) { selected=null; return@LaunchedEffect }
             edits.putAll(result.quantities)
             view = result
         } catch (e: CancellationException) { throw e }
@@ -75,11 +77,20 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
     var confirming by remember(selected) { mutableStateOf(false) }
     var submitting by remember(selected) { mutableStateOf(false) }
     var submitError by remember(selected) { mutableStateOf(false) }
-    val receipt by produceState<String?>(null,sheet,account) {
+    var statusLoaded by remember(selected,refresh) { mutableStateOf(false) }
+    val receipt by produceState<String?>(null,sheet,account,refresh) {
         value = null
-        if (sheet != null && !sheet.revision.isNullOrBlank()) source.status(account,sheet).collect { value = it }
+        if (sheet != null) try {
+            source.status(account,sheet).collect {
+                value = it
+                statusLoaded = true
+                if (it!=null) awaitingStatus=false
+            }
+        } catch (e: CancellationException) { throw e }
+        catch (_: InventoryDenied) { denied() }
+        catch (_: Exception) { awaitingStatus=false; value="Cannot verify saved submission. Refresh to retry." }
     }
-    val locked = submitting || receipt != null
+    val locked = !statusLoaded || submitting || awaitingStatus || receipt != null
     if (confirming && sheet != null) {
         val missing = sheet.items.size-edits.size
         val added = sheet.items.count { it.clientId != null }
@@ -100,11 +111,12 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
             } },confirmButton = { TextButton(enabled = issue == null && !locked,onClick = {
                 confirming = false
                 submitting = true
+                awaitingStatus = true
                 submitError = false
                 scope.launch {
                     try { source.submit(account,sheet) }
                     catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { submitError = true }
+                    catch (_: Exception) { submitError = true; awaitingStatus=false }
                     finally { submitting = false }
                 }
             }) { Text("Confirm") } },dismissButton = { TextButton(onClick = { confirming = false }) { Text("Cancel") } })
@@ -122,7 +134,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
     }
     fun add(line: BlindLine,quantity: String) {
         val current = view ?: return
-        if (sheet == null || saving != 0) return
+        if (sheet == null || saving != 0 || locked) return
         saving++
         scope.launch {
             try {
@@ -157,18 +169,19 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
             finally { saving-- }
         }
     }
+    var searchActive by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxSize().imePadding().padding(horizontal = 12.dp).onPreviewKeyEvent { event ->
         val key = event.nativeKeyEvent
         if (sheet == null || key.deviceId <= 0 || key.action != KeyEvent.ACTION_DOWN) return@onPreviewKeyEvent false
         if (key.keyCode in listOf(KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_NUMPAD_ENTER,KeyEvent.KEYCODE_TAB)) {
             val text = buffer.toString().ifEmpty { if (active == null) input else "" }
             buffer.clear()
-            if (text.isNotEmpty()) scanned = System.nanoTime() to text
+            if (text.isNotEmpty()) { scanned = System.nanoTime() to text; input=""; search="" }
             return@onPreviewKeyEvent text.isNotEmpty()
         }
         // Hardware keyboard wedges must never write digits into a quantity.
-        if (active != null && key.unicodeChar >= 32) {
-            buffer.append(key.unicodeChar.toChar())
+        if (!searchActive && key.unicodeChar >= 32) {
+            if (buffer.length<512) buffer.append(key.unicodeChar.toChar())
             return@onPreviewKeyEvent true
         }
         false
@@ -192,12 +205,14 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
             h.description?.takeIf { it.isNotBlank() }?.let { Text(it,fontSize = 13.sp) }
         }
         if (!online || data.cached) Text("Offline copy · may be outdated",color = Color(0xFF884000))
-        OutlinedTextField(input,{ input = it },Modifier.fillMaxWidth().focusRequester(searchFocus),
+        OutlinedTextField(input,{ input = it },Modifier.fillMaxWidth().focusRequester(searchFocus)
+            .onFocusChanged { searchActive=it.isFocused },
             label = { Text(if (sheet == null) "Sheet, warehouse or date" else "Name, description or Code") },
             singleLine = true,keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
             keyboardActions = KeyboardActions(onSearch = { search = input.trim() }),
             trailingIcon = { if (input.isNotEmpty()) TextButton(onClick = { input = "" }) { Text("Clear") } })
         Row(verticalAlignment = Alignment.CenterVertically) {
+            if (sheet == null) ClosedSheets(data.states.values.filter { warehouse==null || it.warehouseId==warehouse })
             if (sheet != null) CountTools(if (locked) sheet.copy(canAdd = false) else sheet,input,!online || data.cached,edits,scanned,::locate,::add)
             Box(Modifier.weight(1f)) {
                 TextButton(onClick = { menu = true }) {
@@ -216,7 +231,15 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                 }
             }
         }
-        if (sheet != null) Text(edits.size.toString() + " / " + sheet.items.size + " entered",color = ink)
+        if (sheet != null) {
+            val state=data.states[sheet.header.id]
+            Row {
+                Text(edits.size.toString() + " / " + sheet.items.size + " entered",color = ink)
+                state?.let { Text(" · "+it.status, color=ink) }
+            }
+            CountReviewTools(source,account,state,data.retained,
+                online && !account.offline && !data.cached && safe && !locked && edits.isEmpty()) { refresh++ }
+        }
         if (sheet == null) {
             val shown = headers.filter { row ->
                 (warehouse == null || row.warehouseId == warehouse) &&
@@ -230,8 +253,13 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                         Text(row.number + " · " + row.name,color = ink,fontWeight = FontWeight.Bold)
                         row.description?.takeIf { it.isNotBlank() }?.let { Text(it,fontSize = 13.sp,maxLines = 2) }
                         val progress = data.progress[row.id]
-                        Text(if (progress == null) "Not downloaded" else
-                            "Local draft · ${progress.first} / ${row.lines + progress.second} counted",fontSize = 13.sp)
+                        val status=data.localStatus[row.id] ?: data.states[row.id]?.status ?: "Open"
+                        val detail=when {
+                            progress==null -> "Not downloaded"
+                            progress.first==0 -> "Downloaded"
+                            else -> "Local draft · ${progress.first} / ${row.lines+progress.second} entered"
+                        }
+                        Text("$status · $detail",fontSize=13.sp)
                         Text(listOfNotNull(row.warehouse,row.date,row.lines.toString() + " lines").joinToString(" · "),fontSize = 14.sp)
                     }
                 }
@@ -258,7 +286,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                             Text(line.name,color = ink,fontWeight = FontWeight.SemiBold,fontSize = 15.sp)
                             Text(listOfNotNull(line.code ?: line.codes?.takeIf { it.isNotEmpty() }?.let { it.singleOrNull() ?: "${it.size} codes" },line.unit,if (line.clientId != null) "New" else null).joinToString(" · "),
                                 fontSize = 13.sp,lineHeight = 16.sp)
-                            if (expanded) Text(listOfNotNull(line.description,line.condition,line.expiry).joinToString(" · "),fontSize = 13.sp)
+                            if (expanded) Text(listOfNotNull(line.description,line.condition,line.expiry,line.productNo?.let { "Product $it" }).joinToString(" · "),fontSize = 13.sp)
                         }
                         val value = edits[line.id] ?: if (active == line.id) "" else "0"
                         OutlinedTextField(value,{ next ->
@@ -266,7 +294,7 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                         },Modifier.width(110.dp).focusRequester(field).onFocusChanged {
                             if (it.isFocused) active = line.id else if (active == line.id) active = null
                         }.semantics { contentDescription = "Count for " + line.name },
-                            placeholder = { Text("0") },label = { Text("Count") },readOnly = locked,singleLine = true,isError = line.id in failures,
+                            placeholder = { Text("0") },label = { Text(if (line.id in edits) "Count" else "Count · —",fontSize=12.sp) },readOnly = locked,singleLine = true,isError = line.id in failures,
                             textStyle = LocalTextStyle.current.copy(textAlign = TextAlign.End),
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal,imeAction = ImeAction.Done),
                             keyboardActions = KeyboardActions(onDone = { input = ""; buffer.clear(); target = null; searchFocus.requestFocus() }))
@@ -278,14 +306,25 @@ internal fun CountScreen(source: DraftSource, account: AccountSession, online: B
                     receipt != null -> receipt.orEmpty()
                     submitError -> "Queue failed. Draft retained."
                     saving > 0 -> "Saving…"
-                    failures.isNotEmpty() -> "Not saved. Check quantity or retry."
+                    failures.isNotEmpty() -> "Not saved. Enter 0–922337203685477.5807 with up to four decimal places, or retry."
                     saved -> "Saved on device"
                     else -> "Local draft"
                 },fontSize = 13.sp)
+                if (receipt?.startsWith("Rejected")==true || receipt?.startsWith("Conflict")==true) {
+                    TextButton(enabled=safe && online && !account.offline,onClick={
+                        saving++
+                        scope.launch {
+                            try { source.revise(account,sheet); refresh++ }
+                            catch (e: CancellationException) { throw e }
+                            catch (_: Exception) { submitError=true }
+                            finally { saving-- }
+                        }
+                    }) { Text("Refresh and correct draft") }
+                }
                 Row(Modifier.fillMaxWidth(),verticalAlignment = Alignment.CenterVertically) {
                 Button(modifier = Modifier.weight(1f),onClick = {
                     if (failures.isEmpty()) back() else failures.keys.toList().forEach { save(it,edits[it].orEmpty()) }
-                },enabled = saving == 0,colors = ButtonDefaults.buttonColors(containerColor = royal)) { Text("Save Progress") }
+                },enabled = saving == 0 && !awaitingStatus,colors = ButtonDefaults.buttonColors(containerColor = royal)) { Text(if (receipt!=null) "Close" else "Save Progress") }
                 TextButton(modifier = Modifier.weight(1f),enabled = safe && !locked,onClick = { confirming = true }) {
                     Text("Submit for Processing")
                 }

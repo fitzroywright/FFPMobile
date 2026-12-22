@@ -25,6 +25,13 @@ interface CountDao {
         FROM Download d WHERE d.owner=:owner AND d.sheet>0""")
     suspend fun progress(owner: String): List<CountProgress>
 
+    // The pointer is updated when a sheet advances to a different revision.
+    @Query("""SELECT d.warehouse,d.sheet,
+        (SELECT COUNT(*) FROM PhysicalCount p WHERE p.owner=CAST(d.payload AS TEXT) AND p.warehouse=d.warehouse AND p.sheet=d.sheet) counted,
+        (SELECT COUNT(*) FROM CountAddition a WHERE a.owner=CAST(d.payload AS TEXT) AND a.warehouse=d.warehouse AND a.sheet=d.sheet) added
+        FROM Download d WHERE d.owner=:pointer AND d.sheet>0""")
+    suspend fun currentProgress(pointer: String): List<CountProgress>
+
     @Query("SELECT payload FROM CountAddition WHERE owner=:owner AND warehouse=:warehouse AND sheet=:sheet ORDER BY rowid")
     suspend fun additions(owner: String,warehouse: Long,sheet: Long): List<ByteArray>
 
@@ -42,6 +49,27 @@ interface CountDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun store(download: Download)
+
+    @Query("SELECT * FROM CountAddition WHERE owner=:owner AND warehouse=:warehouse AND sheet=:sheet")
+    suspend fun additionRows(owner: String,warehouse: Long,sheet: Long): List<CountAddition>
+
+    @Transaction
+    suspend fun storeList(headers: Download, states: Download) {
+        store(headers)
+        store(states)
+    }
+
+    @Transaction
+    suspend fun storeSnapshot(sheet: Download, pointer: Download, seed: List<PhysicalCount>,legacy: String? = null) {
+        if (load(sheet.owner,sheet.warehouse,sheet.sheet) == null) {
+            if (legacy!=null) {
+                counts(legacy,sheet.warehouse,sheet.sheet).forEach { save(it.copy(owner=sheet.owner)) }
+                additionRows(legacy,sheet.warehouse,sheet.sheet).forEach { insertAddition(it.copy(owner=sheet.owner)) }
+            } else seed.forEach { save(it) }
+        }
+        store(sheet)
+        store(pointer)
+    }
 
     @Query("SELECT * FROM PhysicalCount WHERE owner=:owner AND warehouse=:warehouse AND sheet=:sheet")
     suspend fun counts(owner: String, warehouse: Long, sheet: Long): List<PhysicalCount>

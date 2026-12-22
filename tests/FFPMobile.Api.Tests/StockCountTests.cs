@@ -5,6 +5,19 @@ namespace FFPMobile.Tests;
 
 public sealed class StockCountTests
 {
+    [Fact]
+    public void Return_invalidates_offline_drafts_and_locks_override_return()
+    {
+        var state=new CountState(1,2,"002",false,false,Guid.NewGuid(),1,null,null);
+        Assert.Equal("Submitted",state.Status);
+        Assert.Equal("revision",state.Revision("revision"));
+        var returned=state with { ReturnedUtc=DateTimeOffset.UtcNow,Reason="Verify units" };
+        Assert.Equal("Returned",returned.Status);
+        Assert.NotEqual("revision",returned.Revision("revision"));
+        Assert.Equal(returned.Revision("revision"),returned.Revision("revision"));
+        Assert.Equal("Posted",(returned with { Posted=true }).Status);
+        Assert.Equal("Locked",(returned with { Locked=true }).Status);
+    }
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

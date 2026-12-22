@@ -10,6 +10,13 @@ data class BlindLine(val id: Long, val productNo: String?, val name: String,
         unitId == other.unitId && conditionId == other.conditionId && expiry == other.expiry
     fun matchesCode(value: String) = value.isNotBlank() && (code == value || value in codes.orEmpty())
 }
+data class CountState(val warehouseId: Long,val sheetId: Long,val number: String,
+    val status: String,val submissionId: String?,val sequence: Long,val reason: String?,
+    val posted: Boolean,val locked: Boolean,val canReturn: Boolean = false) {
+    val closed get() = posted || locked
+}
+
+data class CountReturn(val reason: String)
 data class CountReference(val id: Long,val name: String)
 data class BlindSheet(val header: CountHeader, val items: List<BlindLine>,
     val catalogue: List<BlindLine>? = null,val units: List<CountReference>? = null,
