@@ -125,3 +125,21 @@ The Bridge accepts that setting only for JMDB01, FFP and FFPMobile_FFP_Reader on
 The separate count processor must still validate certificates. No changes to Android TLS are necessary.
 When a trusted SQL certificate is available, set TrustServerCertificate=False in the protected
 reader secret, restart the mobile service, and verify readiness. FFPJM always requires validation.
+
+### Approved administrator-only FFP test profile
+
+After initial AD binding and AppRole setup, run bash enable-ffp-admin-test from the
+new staged kratos directory as fwright, without sudo. This supersedes the separate
+evaluator setup for this test only. It requires an interactive sudo session and
+a fresh FWright Kerberos login. SQL uses the approved encrypted FFP test exception.
+The script grants column-level SELECT on the four XAF identity and role objects
+to FFPMobile_FFP_Reader, checks the role as that reader, enables the protected
+Kratos:FfpTestXafAdministrators setting, and commissions the release with update routes.
+The reader grants and settings persist if service activation fails. A retry can
+reuse an unpacked release. Check the service logs before retrying.
+
+Each app requires its own verified identity binding. Online decisions require an active
+XAF administrative role and eligible warehouses. Unbound and restricted users are
+denied. Count processing remains disabled. Before any full-service rollout disable
+the test setting and configure the approved external evaluator for all three apps.
+Never reuse the test reader for FFPJM.

@@ -6,8 +6,28 @@ namespace FFPMobile.FfpManagerBridge;
 // them by adding individual SQL permission rows or looking at SQL Server privileges.
 public sealed class XafWarehouseAccess(
     IReadOnlyDictionary<string,FfpManagerBinding> bindings,
-    Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate) : IWarehousePermissionSource
+    Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate,
+    IReadOnlyList<string>? applicationModules = null) : IWarehousePermissionSource
 {
+    public static XafWarehouseAccess ReadOnlyTest(
+        IReadOnlyDictionary<string,FfpManagerBinding> bindings,
+        Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate,string resource)
+    {
+        var modules = resource switch {
+            "warehouse" => WarehouseModules.All,
+            "field-officers" => OtherMobileModules.FieldOfficers,
+            "security-post" => OtherMobileModules.SecurityPost,
+            _ => throw new ArgumentOutOfRangeException(nameof(resource))
+        };
+        return new XafWarehouseAccess(bindings, async (id,ct) => {
+            var admin = await evaluate(id,ct);
+            if (admin is null || admin.UserId != id || admin.Modules is not { Length: > 0 }) return null;
+            return resource == "warehouse"
+                ? new EffectiveWarehousePermissions(id,admin.Modules,admin.FullInventoryWarehouseIds,admin.FullCountDraftWarehouseIds)
+                : new EffectiveWarehousePermissions(id,modules.ToArray());
+        },modules);
+    }
+
     public async Task<Guid?> VerifiedUserAsync(WarehouseIdentity identity,CancellationToken ct) =>
         (await Decision(identity,ct))?.UserId;
 
@@ -23,7 +43,7 @@ public sealed class XafWarehouseAccess(
     public async Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity employee,CancellationToken ct)
     {
         var decision = await Decision(employee,ct);
-        return WarehouseModules.All.Where(x => decision?.Modules?.Contains(x) == true).ToArray();
+        return (applicationModules ?? WarehouseModules.All).Where(x => decision?.Modules?.Contains(x) == true).ToArray();
     }
 
     public async Task<IReadOnlyList<long>> InventoryWarehousesAsync(WarehouseIdentity employee,CancellationToken ct)
@@ -78,13 +98,13 @@ public sealed partial class ManagerInventoryReader
         cmd.CommandTimeout = 6;
         cmd.CommandText = """
             SELECT w.ID,w.ShowInWarehouseReports,w.IsActive
-            FROM Warehouses w
+            FROM dbo.Warehouses w
             WHERE (w.ShowInWarehouseReports=1 OR w.IsActive=1)
               AND EXISTS (
-                SELECT 1 FROM PermissionPolicyUser u
-                JOIN PermissionUsers p ON p.Oid=u.Oid
-                JOIN PermissionPolicyUserUsers_PermissionPolicyRoleRoles link ON link.Users=u.Oid
-                JOIN PermissionPolicyRole r ON r.Oid=link.Roles
+                SELECT 1 FROM dbo.PermissionPolicyUser u
+                JOIN dbo.PermissionUsers p ON p.Oid=u.Oid
+                JOIN dbo.PermissionPolicyUserUsers_PermissionPolicyRoleRoles link ON link.Users=u.Oid
+                JOIN dbo.PermissionPolicyRole r ON r.Oid=link.Roles
                 WHERE u.Oid=@user AND u.IsActive=1 AND u.GCRecord IS NULL
                   AND r.GCRecord IS NULL AND r.IsAdministrative=1
               )

@@ -50,6 +50,10 @@ for pkg in warehouse fieldofficers security; do
     route=updates/org.ffp.mobile.$pkg/stable/latest.signed
     curl --noproxy '*' -fsS --max-time 12 --resolve mobile-api.ffpja.org:443:127.0.0.1 "https://mobile-api.ffpja.org/$route" | cmp - "/srv/ffpmobile-updates/$route"
 done
-/usr/local/sbin/aegis-deploy-ffpmobile deploy "$release" < ../app.tar.gz
+if [[ -f /opt/aegis-ffpmobile-services/releases/$release/app/release-id ]]; then
+    /usr/local/sbin/aegis-deploy-ffpmobile rollback "$release"
+else
+    /usr/local/sbin/aegis-deploy-ffpmobile deploy "$release" < ../app.tar.gz
+fi
 trap - ERR INT TERM
 echo "Bridge and update routes verified"

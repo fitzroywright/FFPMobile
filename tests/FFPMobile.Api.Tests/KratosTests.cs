@@ -1,10 +1,33 @@
 using FFPMobile.Api;
+using Microsoft.Extensions.Configuration;
 using Xunit;
 
 namespace FFPMobile.Tests;
 
 public class KratosTests
 {
+    [Fact]
+    public void TestEvaluationRequiresReadOnlyFfpWithoutAnExternalProvider()
+    {
+        var c=new ConfigurationManager();
+        Assert.False(KratosDeployment.TestAdministrators(c));
+        c["Kratos:Enabled"]="true";
+        c["Kratos:Database"]="FFP";
+        c["Kratos:FfpTestXafAdministrators"]="true";
+        c["CommonSecrets:Providers:PrimarySecrets:Settings:BasePath"]="aegis/ffpmobile-test";
+        Assert.True(KratosDeployment.TestAdministrators(c));
+        foreach(var (key,value) in new[] { ("Kratos:Database","FFPJM"), ("Kratos:Enabled","false"),
+            ("StockCount:EnableProcessing","true"), ("FfpManager:DemoData","true"),
+            ("FfpManager:Applications:security-post:PermissionServiceOrigin","https://xaf.example"),
+            ("CommonSecrets:Providers:PrimarySecrets:Settings:BasePath","aegis/ffpmobile") })
+        {
+            var saved=c[key];
+            c[key]=value;
+            Assert.Throws<InvalidOperationException>(()=>KratosDeployment.TestAdministrators(c));
+            c[key]=saved;
+        }
+    }
+
     [Fact]
     public void CertificateExceptionIsExclusiveToTheNamedFfpReader()
     {

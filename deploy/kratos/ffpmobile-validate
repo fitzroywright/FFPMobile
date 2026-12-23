@@ -17,10 +17,18 @@ try:
     check(not c.get("ConnectionStrings") and not c.get("Development") and not c.get("Kestrel")
           and not c.get("Urls"), "Remove server overrides and inline connection strings")
     check(c.get("Kratos",{}).get("Database") in ("FFP","FFPJM"),"Explicit database required")
+    test_admin=c["Kratos"].get("FfpTestXafAdministrators",False)
+    check(type(test_admin) is bool,"Invalid XAF mode")
+    if test_admin:
+        check(c["Kratos"]["Database"]=="FFP" and c["StockCount"]["EnableProcessing"] is False,
+              "Built-in evaluation requires read-only FFP")
     erp=c["FfpManager"]
     check(not erp.get("DemoData") and not erp.get("UseXafAdministrativeRoles"),"Require operational XAF decisions")
     for a in (erp,erp["Applications"]["field-officers"],erp["Applications"]["security-post"]):
-        https(a["PermissionServiceOrigin"])
+        if test_admin:
+            check(not a.get("PermissionServiceOrigin"),"Cannot override an external evaluator")
+        else:
+            https(a["PermissionServiceOrigin"])
         check(a["Bindings"],"Missing XAF bindings")
         for user,b in a["Bindings"].items():
             check(user and all(uuid.UUID(b[k]).int for k in ("DirectoryId","SubjectId","UserId")),"Invalid binding")

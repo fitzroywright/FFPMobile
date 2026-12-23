@@ -92,7 +92,8 @@ if (configuration.GetValue<bool>("StockCount:EnableProcessing"))
 var erp = configuration.GetSection("FfpManager");
 var field = erp.GetSection($"Applications:{Protocol.FieldOfficers}");
 var security = erp.GetSection($"Applications:{Protocol.SecurityPost}");
-if ((configuration.GetValue<bool>("StockCount:EnableProcessing") &&
+var testAdmins = KratosDeployment.TestAdministrators(configuration);
+if (testAdmins || (configuration.GetValue<bool>("StockCount:EnableProcessing") &&
      !(builder.Environment.IsDevelopment() && configuration.GetValue<bool>("Development:UseFfpCountTestUser"))) || new[] { erp, field, security }.Any(section => !string.IsNullOrWhiteSpace(section["PermissionServiceOrigin"])))
 {
     if (!builder.Environment.IsDevelopment() &&
@@ -107,7 +108,7 @@ builder.Services.AddKeyedSingleton<IWarehousePermissionSource>(Protocol.FieldOff
     (sp, _) => PermissionSource(sp, field, Protocol.FieldOfficers, OtherMobileModules.FieldOfficers));
 builder.Services.AddKeyedSingleton<IWarehousePermissionSource>(Protocol.SecurityPost,
     (sp, _) => PermissionSource(sp, security, Protocol.SecurityPost, OtherMobileModules.SecurityPost));
-static IWarehousePermissionSource PermissionSource(IServiceProvider sp, IConfigurationSection section,
+IWarehousePermissionSource PermissionSource(IServiceProvider sp, IConfigurationSection section,
     string resource, IReadOnlyList<string> modules)
 {
     string? configuredOrigin = section["PermissionServiceOrigin"];
@@ -121,7 +122,15 @@ static IWarehousePermissionSource PermissionSource(IServiceProvider sp, IConfigu
         bindings.Values.Select(binding => binding.UserId).Distinct().Count() != bindings.Count)
         throw new InvalidOperationException("FFP Manager bindings must be complete and unique per XAF user.");
     // A configured effective-permission service always takes precedence, including on denial.
-    if (resource == "warehouse" && origin is null && section.GetValue<bool>("UseXafAdministrativeRoles"))
+    if (testAdmins)
+    {
+        if (origin is not null || bindings.Count == 0)
+            throw new InvalidOperationException("Each test application requires explicit identity bindings.");
+        var testReader = sp.GetRequiredService<IInventoryReader>() as ManagerInventoryReader
+            ?? throw new InvalidOperationException("A real FFP reader is required.");
+        return XafWarehouseAccess.ReadOnlyTest(bindings,testReader.ReadXafAdministratorAsync,resource);
+    }
+    if (!kratos && resource == "warehouse" && origin is null && section.GetValue<bool>("UseXafAdministrativeRoles"))
     {
         var reader = sp.GetRequiredService<IInventoryReader>() as ManagerInventoryReader
             ?? throw new InvalidOperationException("XAF role evaluation requires FFP Manager.");

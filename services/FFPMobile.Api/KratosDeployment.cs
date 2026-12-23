@@ -31,6 +31,19 @@ public static class KratosDeployment
         return sql.ConnectionString;
     }
 
+    public static bool TestAdministrators(IConfiguration config)
+    {
+        if (!config.GetValue<bool>("Kratos:FfpTestXafAdministrators")) return false;
+        if (!config.GetValue<bool>("Kratos:Enabled") || config["Kratos:Database"] != "FFP" ||
+            config.GetValue<bool>("StockCount:EnableProcessing") || config.GetValue<bool>("FfpManager:DemoData") ||
+            config["CommonSecrets:Providers:PrimarySecrets:Settings:BasePath"] != "aegis/ffpmobile-test" ||
+            config.GetSection("FfpManager").AsEnumerable().Any(p =>
+                p.Key.EndsWith(":PermissionServiceOrigin",StringComparison.OrdinalIgnoreCase) &&
+                !string.IsNullOrWhiteSpace(p.Value)))
+            throw new InvalidOperationException("Built-in XAF test access requires isolated read-only FFP without an external evaluator.");
+        return true;
+    }
+
     public static void Configure(WebApplication app)
     {
         var config=app.Configuration;

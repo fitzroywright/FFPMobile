@@ -16,7 +16,10 @@ def bound(data):
         return False
 for app in ("warehouse","field-officers","security-post"):
     section=erp if app=="warehouse" else erp.get("Applications",{}).get(app,{})
-    report(app+" XAF HTTPS origin",origin(section.get("PermissionServiceOrigin")))
+    if c.get("Kratos",{}).get("FfpTestXafAdministrators"):
+        print(app,"built-in FFP test administrator check")
+    else:
+        report(app+" XAF HTTPS origin",origin(section.get("PermissionServiceOrigin")))
     report(app+" XAF bindings",bound(section.get("Bindings")))
 report("Device administrators",c.get("Devices",{}).get("AdministratorAccountIds"))
 report("Directory servers",c.get("Security",{}).get("ActiveDirectory",{}).get("Servers"))

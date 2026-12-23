@@ -1,0 +1,18 @@
+#!/bin/bash
+# Invoke as the SQL administrator, without sudo. Escalate only for local commissioning.
+set -euo pipefail
+cd "$(dirname "$(realpath "$0")")"
+[[ $EUID != 0 ]] || { echo 'Run as fwright, without sudo.'; exit 1; }
+(cd .. && sha256sum -c app.tar.gz.sha256)
+sudo python3 -I configure-test-xaf.py --check
+(
+    umask 077
+    tmp=$(mktemp -d)
+    export KRB5CCNAME="FILE:$tmp/ticket"
+    trap 'kdestroy 2>/dev/null || true; rmdir "$tmp" || true' EXIT
+    echo 'FFP only. Kerberos with encrypted SQL and the approved certificate exception.'
+    kinit -l 5m FWright@FFTPJ.LOCAL
+    /opt/mssql-tools18/bin/sqlcmd -E -Nm -C -S tcp:jmdb01.fftpj.local,1433 -d FFP -b -x -l 10 -t 30 -i grant-test-xaf.sql
+)
+sudo python3 -I configure-test-xaf.py --enable
+sudo bash commission-ffp

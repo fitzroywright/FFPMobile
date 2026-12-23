@@ -45,6 +45,30 @@ public sealed class BridgeTests
     private static readonly WarehouseIdentity Employee = new("common-id", Guid.NewGuid(), Guid.NewGuid());
     private static readonly Guid XafUser = Guid.NewGuid();
 
+    [Theory]
+    [InlineData("warehouse","inventory-reports")]
+    [InlineData("field-officers","payment-requests")]
+    [InlineData("security-post","visitor-log")]
+    public async Task Test_admin_grants_are_application_specific_read_only_and_revocable(string resource,string module)
+    {
+        EffectiveWarehousePermissions? admin = new(XafUser,WarehouseModules.All.ToArray(),[3],[4],[4],[4],[4]);
+        var source=XafWarehouseAccess.ReadOnlyTest(new Dictionary<string,FfpManagerBinding> {
+            [Employee.AccountId]=new(Employee.DirectoryId,Employee.SubjectId,XafUser)
+        }, (_,_)=>Task.FromResult<EffectiveWarehousePermissions?>(admin),resource);
+        Assert.True(await source.IsReadyAsync(default));
+        Assert.Contains(module,await source.ResolveAsync(Employee,default));
+        Assert.Empty(await source.ResolveAsync(Employee with { SubjectId=Guid.NewGuid() },default));
+        Assert.Empty(await source.CountSubmissionWarehousesAsync(Employee,default));
+        Assert.Empty(await source.CountReturnWarehousesAsync(Employee,default));
+        Assert.Empty(await source.CountAdditionWarehousesAsync(Employee,default));
+        Assert.Equal(resource=="warehouse", (await source.InventoryWarehousesAsync(Employee,default)).Contains(3L));
+        Assert.Equal(resource=="warehouse", (await source.CountDraftWarehousesAsync(Employee,default)).Contains(4L));
+        admin=null;
+        Assert.False(await source.IsReadyAsync(default));
+        Assert.Empty(await source.ResolveAsync(Employee,default));
+        Assert.Null(await source.VerifiedUserAsync(Employee,default));
+    }
+
     [Fact]
     public async Task Xaf_role_requires_bound_identity_and_is_rechecked_for_each_operation()
     {
