@@ -3,7 +3,24 @@ using System.Net.Http.Json;
 
 namespace FFPMobile.FfpManagerBridge;
 
-public sealed record WarehouseIdentity(string AccountId, Guid DirectoryId, Guid SubjectId);
+public sealed record WarehouseIdentity(string AccountId, Guid DirectoryId, Guid SubjectId)
+{
+    // Populated solely by the server after verified directory and employee lookup.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public Guid? EmployeeUserId { get; init; }
+
+    internal Guid? ManagerUser(IReadOnlyDictionary<string,FfpManagerBinding> bindings)
+    {
+        if (DirectoryId == Guid.Empty || SubjectId == Guid.Empty) return null;
+        if (bindings.TryGetValue(AccountId, out var existing))
+            return existing.DirectoryId == DirectoryId && existing.SubjectId == SubjectId &&
+                existing.UserId != Guid.Empty ? existing.UserId : null;
+        if (EmployeeUserId is not Guid id || id == Guid.Empty ||
+            !bindings.Values.Any(b => b.DirectoryId == DirectoryId) ||
+            bindings.Values.Any(b => b.UserId == id || b.SubjectId == SubjectId)) return null;
+        return id;
+    }
+}
 public sealed record EffectiveWarehousePermissions(Guid UserId, string[]? Modules, long[]? FullInventoryWarehouseIds = null,
     long[]? FullCountDraftWarehouseIds = null,long[]? CountAdditionWarehouseIds = null,long[]? CountSubmissionWarehouseIds = null,long[]? CountReturnWarehouseIds = null);
 public sealed record FfpManagerBinding(Guid DirectoryId, Guid SubjectId, Guid UserId);
@@ -106,11 +123,7 @@ public sealed class FfpManagerPermissionSource(
 
     private async Task<EffectiveWarehousePermissions?> DecisionAsync(WarehouseIdentity identity, CancellationToken cancellationToken)
     {
-        if (origin is null || !bindings.TryGetValue(identity.AccountId, out var binding) ||
-            binding.DirectoryId != identity.DirectoryId || binding.SubjectId != identity.SubjectId || binding.UserId == Guid.Empty)
-            return null;
-
-        var userId = binding.UserId;
+        if (origin is null || identity.ManagerUser(bindings) is not Guid userId) return null;
         using var request = await CreateRequestAsync(HttpMethod.Post, $"/v1/{resource}/permissions", cancellationToken);
         request.Content = JsonContent.Create(new { userId, identity.DirectoryId, identity.SubjectId });
         using var response = await client.SendAsync(request, cancellationToken);

@@ -34,11 +34,9 @@ public sealed class XafWarehouseAccess(
 
     private async Task<EffectiveWarehousePermissions?> Decision(WarehouseIdentity employee,CancellationToken ct)
     {
-        if (!bindings.TryGetValue(employee.AccountId,out var binding) ||
-            binding.UserId == Guid.Empty || binding.DirectoryId == Guid.Empty || binding.SubjectId == Guid.Empty ||
-            employee.DirectoryId != binding.DirectoryId || employee.SubjectId != binding.SubjectId) return null;
-        var result = await evaluate(binding.UserId,ct);
-        return result?.UserId == binding.UserId ? result : null;
+        if (employee.ManagerUser(bindings) is not Guid id) return null;
+        var result = await evaluate(id,ct);
+        return result?.UserId == id ? result : null;
     }
 
     public async Task<IReadOnlyList<string>> ResolveAsync(WarehouseIdentity employee,CancellationToken ct)
@@ -92,6 +90,27 @@ public sealed class XafWarehouseAccess(
 
 public sealed partial class ManagerInventoryReader
 {
+    public async Task<Guid?> EmployeeUserAsync(string login,CancellationToken ct)
+    {
+        if (string.IsNullOrWhiteSpace(login) || login.Length>256) return null;
+        await using var db=await OpenAsync(ct);
+        using var cmd=db.CreateCommand();
+        cmd.CommandTimeout=6;
+        cmd.CommandText="""
+            SELECT TOP (2) u.Oid,u.UserName,e.LoginName
+            FROM dbo.PermissionPolicyUser u
+            JOIN dbo.PermissionUsers p ON p.Oid=u.Oid
+            JOIN dbo.Employees e ON e.LoginName=u.UserName
+            WHERE u.UserName=@login AND u.IsActive=1 AND u.GCRecord IS NULL AND e.IsActive=1
+            """;
+        cmd.Parameters.Add("@login",SqlDbType.NVarChar,256).Value=login;
+        await using var rows=await cmd.ExecuteReaderAsync(ct);
+        if (!await rows.ReadAsync(ct) || !login.Equals(rows.GetString(1),StringComparison.OrdinalIgnoreCase) ||
+            !login.Equals(rows.GetString(2),StringComparison.OrdinalIgnoreCase)) return null;
+        var id=rows.GetGuid(0);
+        return id==Guid.Empty || await rows.ReadAsync(ct) ? null : id;
+    }
+
     public async Task<EffectiveWarehousePermissions?> ReadXafAdministratorAsync(Guid user,CancellationToken ct)
     {
         await using var db = await OpenAsync(ct);

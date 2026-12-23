@@ -71,15 +71,17 @@ public static partial class WarehouseEndpoints
             if (device.Details.Application != input.Application) return Error(403, "application-mismatch");
             if (device.Details.Status != DeviceStatus.Approved) return DeviceDenied(device.Details.Status);
 
-            var employee = authentication.Authenticate(
-                input.UserName, input.Password, AccountPopulation.Staff, additionalStaffAccounts[input.Application]);
+            var source = PermissionSource(request, permissions, input.Application);
+            var employee = source is null
+                ? authentication.Authenticate(input.UserName,input.Password,AccountPopulation.Staff,additionalStaffAccounts[input.Application])
+                : await authentication.StaffAsync(input.UserName,input.Password,additionalStaffAccounts[input.Application],source,ct);
             if (employee is null)
             {
                 log.LogWarning("{Application} login rejected for installation {DeviceId}", input.Application, device.Details.Id);
                 return Error(401, "employee-not-authorized");
             }
-            var source = PermissionSource(request, permissions, input.Application);
-            IReadOnlyList<string> modules = source is null ? [] : await source.ResolveAsync(employee.Identity, ct);
+            if (source is null) return PermissionsDenied(input.Application);
+            var modules = await source.ResolveAsync(employee.Identity, ct);
             if (modules.Count == 0)
             {
                 log.LogWarning("Permissions unavailable for {Application} account {AccountId} on {DeviceId}",

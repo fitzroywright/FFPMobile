@@ -142,9 +142,17 @@ Kratos:FfpTestXafAdministrators setting, and commissions the release with update
 The reader grants and settings persist if service activation fails. A retry can
 reuse an unpacked release. Check the service logs before retrying.
 
-Each app requires its own verified identity binding. Online decisions require an active
-XAF administrative role and eligible warehouses. Unbound and restricted users are
-denied. Count processing defaults to disabled. Before any full-service rollout disable
+Keep the initial verified administrator binding for each app to identify the trusted AD domain.
+Staff use their AD login directly on an approved installation. No per-employee import is needed.
+The FFP reader needs the three additional SELECT columns in deploy/kratos/grant-employee-lookup.sql.
+That grant script is scoped to the FFP test reader. Provision equivalent read access for other targets.
+The Bridge requires a unique active Employee.LoginName and active XAF username match, then
+checks application permissions. This test profile still requires an active XAF administrator role.
+The external permission evaluator remains responsible for restricted roles in other environments.
+Common.Security enrolls staff only. Device administration stays explicit. The mobile account database
+stores the AD and Manager identifiers in mobile_employee_links per database. Preserve this table
+when backing up accounts. Conflicts, disabled or suspended accounts and changed identifiers require
+review. Repeated sign-in never replaces an existing mapping. Count processing defaults to disabled. Before any full-service rollout disable
 the test setting and configure the approved external evaluator for all three apps.
 Never reuse the test reader for FFPJM.
 

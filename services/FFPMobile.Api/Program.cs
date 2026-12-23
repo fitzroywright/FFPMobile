@@ -60,6 +60,15 @@ new ActiveDirectoryAuthenticationPlugin().Register(builder.Services, directorySe
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton(sp => new DeviceStore(
     ConnectionString("Devices:SqlitePath", "mobile-devices.db"), sp.GetRequiredService<TimeProvider>()));
+if (kratos)
+    builder.Services.AddSingleton(sp => new StaffEnrollment(
+        ConnectionString("Security:SqlitePath","mobile-accounts.db"),
+        configuration["Kratos:Database"] ?? throw new InvalidOperationException("Database required"),
+        configuration.GetSection("FfpManager").AsEnumerable()
+            .Where(p=>p.Key.Contains(":Bindings:",StringComparison.OrdinalIgnoreCase) &&
+                      p.Key.EndsWith(":UserId",StringComparison.OrdinalIgnoreCase))
+            .Select(p=>p.Key.Split(':')[^2]).ToHashSet(StringComparer.Ordinal),
+        ((ManagerInventoryReader)sp.GetRequiredService<IInventoryReader>()).EmployeeUserAsync));
 builder.Services.AddSingleton<EmployeeAuthentication>();
 builder.Services.AddSingleton<InstallationProof>();
 builder.Services.AddSingleton<OpaqueAccountSessions<DeviceSession>>();

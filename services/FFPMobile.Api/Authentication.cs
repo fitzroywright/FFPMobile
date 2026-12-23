@@ -11,10 +11,27 @@ namespace FFPMobile.Api;
 public sealed record BoundEmployee(SecurityAccount Account, WarehouseIdentity Identity);
 public sealed record DeviceSession(WarehouseIdentity Employee, string DeviceId, long DeviceVersion, DateTimeOffset Deadline);
 
-public sealed class EmployeeAuthentication(IAuthenticator authenticator, IAccountStore accounts)
+public sealed class EmployeeAuthentication(IAuthenticator authenticator, IAccountStore accounts, StaffEnrollment? enrollment = null)
 {
     public BoundEmployee? Authenticate(string? username, string? password, AccountPopulation population,
         IReadOnlySet<string>? additionalStaffAccounts = null)
+    {
+        var identity=Verify(username,password);
+        return identity is null ? null : Existing(identity,population,additionalStaffAccounts);
+    }
+
+    public async Task<BoundEmployee?> StaffAsync(string? username,string? password,
+        IReadOnlySet<string> additional,IWarehousePermissionSource permissions,CancellationToken ct)
+    {
+        var identity=Verify(username,password);
+        if (identity is null) return null;
+        var employee=Existing(identity,AccountPopulation.Staff,additional);
+        if (enrollment is null || employee?.Account.Population == AccountPopulation.Administrator ||
+            employee is not null && enrollment.IsConfigured(employee.Account.Id)) return employee;
+        return await enrollment.ResolveAsync(identity,accounts,permissions,ct);
+    }
+
+    private VerifiedIdentity? Verify(string? username,string? password)
     {
         if (string.IsNullOrWhiteSpace(username) || username.Length > 256 ||
             string.IsNullOrWhiteSpace(password) || password.Length > 1024)
@@ -28,6 +45,14 @@ public sealed class EmployeeAuthentication(IAuthenticator authenticator, IAccoun
             { ProviderKind: AuthenticationProviderKind.ActiveDirectory, Key.ProviderId: "active-directory" } identity ||
             !Guid.TryParse(identity.Key.ScopeId, out var directoryId) || !Guid.TryParse(identity.Key.SubjectId, out var subjectId))
             return null;
+        return directoryId==Guid.Empty || subjectId==Guid.Empty ? null : identity;
+    }
+
+    private BoundEmployee? Existing(VerifiedIdentity identity,AccountPopulation population,
+        IReadOnlySet<string>? additionalStaffAccounts)
+    {
+        var directoryId=Guid.Parse(identity.Key.ScopeId);
+        var subjectId=Guid.Parse(identity.Key.SubjectId);
         var account = Resolve(identity, population);
         if (account is null && population == AccountPopulation.Staff && additionalStaffAccounts is { Count: > 0 })
         {

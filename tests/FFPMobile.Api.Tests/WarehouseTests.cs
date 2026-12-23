@@ -251,6 +251,52 @@ public sealed class WarehouseTests
         public override DateTimeOffset GetUtcNow() => DateTimeOffset.UtcNow + Offset;
     }
 
+    [Fact]
+    public async Task Employee_enrollment_requires_AD_employee_and_XAF_and_pins_identity()
+    {
+        var connection=$"Data Source={Guid.NewGuid():N};Mode=Memory;Cache=Shared;Pooling=False";
+        using var keeper=new SqliteConnection(connection);
+        keeper.Open();
+        var store=new RelationalAccountStore(()=>new SqliteConnection(connection),"ffp-mobile");
+        store.EnsureSchema();
+        var ad=new Directory();
+        var domain=Guid.Parse(ad.Identity("staff").Key.ScopeId);
+        var manager=Guid.NewGuid();
+        var allow=false;
+        var permissions=new XafWarehouseAccess(new Dictionary<string,FfpManagerBinding> {
+            ["admin"]=new(domain,Guid.NewGuid(),Guid.NewGuid())
+        },(id,_)=>Task.FromResult<EffectiveWarehousePermissions?>(allow ?
+            new(id,[WarehouseModules.StockCounts]) : null));
+        var enrollment=new StaffEnrollment(connection,"FFP",new HashSet<string>(),
+            (name,_)=>Task.FromResult<Guid?>(name=="staff" ? manager : null));
+        var authentication=new EmployeeAuthentication(ad,store,enrollment);
+        Task<BoundEmployee?> Login(string name="staff",string password=Password) =>
+            authentication.StaffAsync(name,password,new HashSet<string>(),permissions,default);
+        Assert.Null(await Login());
+        allow=true;
+        Assert.Null(await Login("unknown"));
+        Assert.Null(await Login("staff","bad"));
+        Assert.Null(await Login("disabled-in-ad"));
+        Assert.Empty(store.List());
+        var staff=Assert.IsType<BoundEmployee>(await Login());
+        Assert.Equal(AccountPopulation.Staff,staff.Account.Population);
+        Assert.Equal(manager,await permissions.VerifiedUserAsync(staff.Identity,default));
+        Assert.Null(authentication.Authenticate("staff",Password,AccountPopulation.Administrator));
+        Assert.Equal(staff.Account.Id,(await Login())?.Account.Id);
+        Assert.Single(store.List());
+        allow=false;
+        Assert.Null(await Login());
+        Assert.Empty(await permissions.ResolveAsync(staff.Identity,default));
+        allow=true;
+        var original=manager;
+        manager=Guid.NewGuid();
+        Assert.Null(await Login());
+        manager=original;
+        store.SetStatus(staff.Account.Id,SecurityAccountStatus.Suspended,"test");
+        Assert.Null(await Login());
+        Assert.Equal(SecurityAccountStatus.Suspended,store.Find(staff.Account.Id)?.Status);
+    }
+
     private sealed class Directory : IAuthenticator
     {
         private readonly Dictionary<string, VerifiedIdentity> identities = new();
