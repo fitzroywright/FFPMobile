@@ -11,6 +11,52 @@ c=json.loads(pathlib.Path('/etc/aegis/ffpmobile/appsettings.private.json').read_
 if c['Kratos']['Database']!='FFP' or c['StockCount']['EnableProcessing']:
     raise SystemExit("Expected read-only FFP commissioning settings")
 PY
+# Grant only directory traversal, preserving the shared parent's existing ACL and mask.
+python3 -I - <<'ACL'
+import os, pathlib, pwd, stat, struct, subprocess, tempfile
+svc="aegis-ffpmobile-services"
+parent=pathlib.Path("/etc/aegis")
+folder=parent/"ffpmobile"
+key="system.posix_acl_access"
+uid=pwd.getpwnam(svc).pw_uid
+def require(ok,message):
+    if not ok:
+        raise SystemExit(message)
+def readable(flag,path):
+    return subprocess.run(["runuser","-u",svc,"--","/usr/bin/test",flag,str(path)]).returncode==0
+def entries(raw):
+    return set(struct.iter_unpack("<HHI",raw[4:]))
+def verify():
+    require(readable("-x",folder),"Mobile settings directory is inaccessible")
+    for name in ("appsettings.private.json","openbao-secret-id"):
+        require(readable("-r",folder/name),"Mobile service cannot read "+name)
+if readable("-x",parent):
+    verify()
+else:
+    st=parent.lstat()
+    require(stat.S_ISDIR(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022,"Review shared directory ownership")
+    old=os.getxattr(parent,key)
+    before=entries(old)
+    require(not any(t==2 and i==uid for t,p,i in before),"Existing mobile ACL needs review")
+    expected=before|{(2,1,uid)}
+    with tempfile.NamedTemporaryFile(dir="/root",prefix="ffpmobile-parent-acl-",delete=False) as backup:
+        backup.write(old)
+        print("Original parent ACL saved at",backup.name,flush=True)
+    require(os.getxattr(parent,key)==old,"Shared permissions changed. Retry.")
+    subprocess.run(["/usr/bin/systemd-tmpfiles","--create","-"],
+        input=f"a+ {parent} - - - - u:{svc}:--x\n",text=True,check=True)
+    updated=os.getxattr(parent,key)
+    try:
+        require(entries(updated)==expected,"Unexpected ACL change")
+        require(readable("-x",parent) and not readable("-r",parent) and not readable("-w",parent),
+                "Expected traversal only")
+        verify()
+    except BaseException:
+        if os.getxattr(parent,key)==updated:
+            os.setxattr(parent,key,old)
+        raise
+print("Mobile service can reach its protected settings")
+ACL
 dest=/usr/local/sbin/ffpmobile-validate
 backup=$(mktemp /usr/local/sbin/ffpmobile-validate.before-ffp.XXXXXX)
 cp -p "$dest" "$backup"

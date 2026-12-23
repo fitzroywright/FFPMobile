@@ -45,6 +45,8 @@ try:
     protected(pathlib.Path(s["SecretIdFile"]))
     if c.get("Offline",{}).get("PrivateKeyPath"): protected(pathlib.Path(c["Offline"]["PrivateKeyPath"]))
     check(c["StockCount"]["MaxBytes"]<=4194304,"Stock Count limit exceeds the proxy limit")
+except PermissionError:
+    sys.exit("Service identity cannot access a protected settings path")
 except (ValueError, KeyError, TypeError, OSError, AttributeError):
     sys.exit("Missing or invalid private FFP Mobile configuration")
 print("Protected configuration verified")
