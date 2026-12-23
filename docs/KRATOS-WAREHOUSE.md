@@ -108,3 +108,20 @@ The FFP wire classification is for cache and submission isolation. AD and XAF re
    the existing private update site. Confirm health/ready, approve each device using authenticated
    administration, then test AD sign-in, authorized inventory and count reads. Count writes require
    separate processor commissioning. Do not post counts or run production migrations.
+### Temporary SQL certificate exception for FFP testing
+
+Run from the new staged kratos directory as the authorized AD operator, without sudo.
+Use a short-lived OpenBao token restricted to creating the KV v2 entry
+secret/data/aegis/ffpmobile-test/ffpmobile-inventory-readonly. Keep credentials out of command arguments.
+
+    python3 -I provision-ffp-reader.py --create-reader --trust-ffp-test-reader
+
+The procedure checks permissions via Kerberos before prompting for the token. It stores a fresh
+reader secret with CAS 0 before creating the login and user in a SQL transaction. It refuses
+existing users or secrets. If provisioning fails after saving the secret, reconcile both systems
+before another attempt. An unused secret can remain if the SQL transaction fails.
+SQL encryption remains mandatory but the server certificate is unverified during this opt-in test.
+The Bridge accepts that setting only for JMDB01, FFP and FFPMobile_FFP_Reader on inventory reads.
+The separate count processor must still validate certificates. No changes to Android TLS are necessary.
+When a trusted SQL certificate is available, set TrustServerCertificate=False in the protected
+reader secret, restart the mobile service, and verify readiness. FFPJM always requires validation.

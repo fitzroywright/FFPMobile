@@ -1,0 +1,31 @@
+BEGIN TRY
+ BEGIN TRANSACTION;
+ CREATE LOGIN [FFPMobile_FFP_Reader] WITH PASSWORD = '__GENERATED_PASSWORD__', CHECK_POLICY=ON, DEFAULT_DATABASE=[FFP];
+ CREATE USER [FFPMobile_FFP_Reader] FOR LOGIN [FFPMobile_FFP_Reader] WITH DEFAULT_SCHEMA=[dbo];
+ GRANT SELECT ON dbo.Inventory TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.Warehouses TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.InventoryCategories TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.InventorySubCategories TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.InventoryPurposes TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.UnitsOfMeasure TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.ConditionTypes TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.CountSheets (ID,WarehouseID,CountSheetNo,Name,Description,DateCounted,GCRecord,IsDeleted,IsPosted,IsInventoryLocked,CycleCodeID) TO [FFPMobile_FFP_Reader];
+ GRANT SELECT ON dbo.CountSheetItems (ID,CountSheetID,ProductNo,Name,Description,ExpiryDate,UnitOfMeasureID,ConditionTypeID,OptimisticLockField,Code,GCRecord) TO [FFPMobile_FFP_Reader];
+ IF COL_LENGTH('dbo.CountSheets','StockCountEventID') IS NOT NULL
+  EXEC(N'GRANT SELECT ON dbo.CountSheets (StockCountEventID) TO [FFPMobile_FFP_Reader]');
+ DENY INSERT,UPDATE,DELETE TO [FFPMobile_FFP_Reader];
+ EXECUTE AS USER=N'FFPMobile_FFP_Reader';
+ SELECT TOP (0) i.Location,i.[Bin],s.IsPosted,l.Code FROM dbo.Inventory i
+ JOIN dbo.CountSheets s ON s.WarehouseID=i.WarehouseID JOIN dbo.CountSheetItems l ON l.CountSheetID=s.ID;
+ IF ISNULL(IS_MEMBER('db_owner'),1)<>0 OR ISNULL(IS_MEMBER('db_datareader'),1)<>0
+   OR ISNULL(HAS_PERMS_BY_NAME('dbo.Inventory','OBJECT','UPDATE'),1)<>0
+   OR ISNULL(HAS_PERMS_BY_NAME('dbo.Inventory','OBJECT','ALTER'),1)<>0
+   OR ISNULL(HAS_PERMS_BY_NAME('dbo.CountSheetItems','OBJECT','SELECT','FirstCount','COLUMN'),1)<>0
+    THROW 50007,'Unexpected permissions. Review database defaults.',1;
+ REVERT;
+ COMMIT TRANSACTION;
+END TRY
+BEGIN CATCH
+ IF XACT_STATE()<>0 ROLLBACK TRANSACTION;
+ THROW;
+END CATCH;

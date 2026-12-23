@@ -7,18 +7,22 @@ namespace FFPMobile.Api;
 
 public static class KratosDeployment
 {
-    public static string Connection(string value,bool enforce,string? target="FFPJM")
+    public static string Connection(string value,bool enforce,string? target="FFPJM",bool inventoryReader=false)
     {
         if (!enforce) return value;
         var sql=new SqlConnectionStringBuilder(value);
         var host=sql.DataSource;
         if (host.StartsWith("tcp:",StringComparison.OrdinalIgnoreCase)) host=host[4..];
         if (host.EndsWith(",1433",StringComparison.Ordinal)) host=host[..^5];
+        // Only the dedicated FFP test reader may opt into the temporary SQL certificate exception.
+        var testReader = inventoryReader && target == "FFP" && !sql.IntegratedSecurity &&
+            sql.UserID == "FFPMobile_FFP_Reader" && sql.Password.Length > 0;
         if (target is not ("FFP" or "FFPJM") || !string.Equals(host,"jmdb01.fftpj.local",StringComparison.OrdinalIgnoreCase) ||
             !string.Equals(sql.InitialCatalog,target,StringComparison.OrdinalIgnoreCase) ||
-            sql.TrustServerCertificate || sql.AttachDBFilename.Length!=0 || sql.FailoverPartner.Length!=0 ||
+            (sql.TrustServerCertificate && !testReader) || sql.AttachDBFilename.Length!=0 || sql.FailoverPartner.Length!=0 ||
             !string.IsNullOrEmpty(sql.HostNameInCertificate))
             throw new InvalidOperationException("Invalid Kratos database target or certificate policy.");
+        if (testReader) sql.ApplicationIntent=ApplicationIntent.ReadOnly;
         sql.Pooling=true;
         sql.MaxPoolSize=40;
         sql.ConnectTimeout=5;

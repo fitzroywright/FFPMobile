@@ -23,12 +23,12 @@ def guid(value):
     require(result.int,"Empty identifier")
     return str(result)
 
-def lookup():
+def lookup(trust_test=False):
     with tempfile.TemporaryDirectory() as d:
         env={"PATH":"/usr/bin:/bin","KRB5CCNAME":"FILE:"+d+"/ticket","HOME":d}
         subprocess.run(["/usr/bin/kinit","-l","5m","FWright@FFTPJ.LOCAL"],env=env,check=True)
         try:
-            value=subprocess.check_output(["/opt/mssql-tools18/bin/sqlcmd","-E","-Nm","-S",
+            value=subprocess.check_output(["/opt/mssql-tools18/bin/sqlcmd","-E","-Nm",*(["-C"] if trust_test else []),"-S",
                 "tcp:jmdb01.fftpj.local,1433","-d","FFP","-K","ReadOnly","-b","-l","8","-t","10",
                 "-h","-1","-W","-Q",SQL],env=env,text=True,timeout=25)
             return guid(value.strip())
@@ -59,7 +59,7 @@ def configure(c,db,user):
             ids.append(account)
 
 def main():
-    require(os.geteuid()==0 and sys.argv[1:]==["--enable-FWright-test-login"],"Explicit FFP test login authorization required")
+    require(os.geteuid()==0 and sys.argv[1:] in (["--enable-FWright-test-login"],["--enable-FWright-test-login","--trust-ffp-test-once"]),"Explicit FFP test login authorization required")
     svc="aegis-ffpmobile-services"
     require(subprocess.run(["systemctl","is-active","--quiet",svc]).returncode==3,"Initial setup only")
     path=pathlib.Path("/etc/aegis/ffpmobile/appsettings.private.json")
@@ -68,7 +68,8 @@ def main():
             and not st.st_mode&0o027,"Unsafe configuration permissions")
     raw=path.read_bytes()
     c=json.loads(raw)
-    user=lookup()
+    require(c["Kratos"]["Database"]=="FFP" and not c["StockCount"]["EnableProcessing"],"Expected read-only FFP")
+    user=lookup("--trust-ffp-test-once" in sys.argv)
     db=sqlite3.connect("file:/var/lib/"+svc+"/accounts.db?mode=ro",uri=True)
     db.execute("pragma trusted_schema=off")
     configure(c,db,user)

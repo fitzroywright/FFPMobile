@@ -72,8 +72,8 @@ builder.Services.AddSingleton<IInventoryReader>(sp => new ManagerInventoryReader
         if (!string.IsNullOrWhiteSpace(configured)) return configured;
     }
     return KratosDeployment.Connection(await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
-        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct),kratos,configuration["Kratos:Database"]);
-}, trustDevelopmentCertificate: builder.Environment.IsDevelopment() &&
+        configuration["FfpManager:InventoryConnectionSecret"] ?? "ffpmobile-inventory-readonly", ct),kratos,configuration["Kratos:Database"],inventoryReader:true);
+}, useValidatedSqlPolicy: kratos, trustDevelopmentCertificate: builder.Environment.IsDevelopment() &&
     !configuration.GetValue<bool>("Ingress:TrustLoopbackProxy") &&
     configuration.GetValue<bool>("Development:TrustInventorySqlCertificate")));
 if (configuration.GetValue<bool>("StockCount:EnableProcessing"))

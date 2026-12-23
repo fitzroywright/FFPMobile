@@ -33,15 +33,16 @@ public interface IInventoryReader
 }
 
 public sealed partial class ManagerInventoryReader(Func<CancellationToken, Task<string>> connection,
-    bool trustDevelopmentCertificate = false) : IInventoryReader
+    bool trustDevelopmentCertificate = false, bool useValidatedSqlPolicy = false) : IInventoryReader
 {
     private async Task<SqlConnection> OpenAsync(CancellationToken ct)
     {
         var settings = new SqlConnectionStringBuilder(await connection(ct)) {
             ApplicationIntent = ApplicationIntent.ReadOnly, ConnectTimeout = 5,
-            Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = trustDevelopmentCertificate,
+            Encrypt = SqlConnectionEncryptOption.Mandatory,
             PersistSecurityInfo = false, ApplicationName = "Warehouse Inventory"
         };
+        if (!useValidatedSqlPolicy) settings.TrustServerCertificate = trustDevelopmentCertificate;
         var db = new SqlConnection(settings.ConnectionString);
         try
         {
