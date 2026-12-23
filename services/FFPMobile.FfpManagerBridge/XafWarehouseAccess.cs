@@ -9,9 +9,9 @@ public sealed class XafWarehouseAccess(
     Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate,
     IReadOnlyList<string>? applicationModules = null) : IWarehousePermissionSource
 {
-    public static XafWarehouseAccess ReadOnlyTest(
+    public static XafWarehouseAccess TestAccess(
         IReadOnlyDictionary<string,FfpManagerBinding> bindings,
-        Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate,string resource)
+        Func<Guid,CancellationToken,Task<EffectiveWarehousePermissions?>> evaluate,string resource,bool teams = false)
     {
         var modules = resource switch {
             "warehouse" => WarehouseModules.All,
@@ -23,7 +23,8 @@ public sealed class XafWarehouseAccess(
             var admin = await evaluate(id,ct);
             if (admin is null || admin.UserId != id || admin.Modules is not { Length: > 0 }) return null;
             return resource == "warehouse"
-                ? new EffectiveWarehousePermissions(id,admin.Modules,admin.FullInventoryWarehouseIds,admin.FullCountDraftWarehouseIds)
+                ? new EffectiveWarehousePermissions(id,admin.Modules,admin.FullInventoryWarehouseIds,admin.FullCountDraftWarehouseIds,
+                    teams ? admin.CountAdditionWarehouseIds : null, teams ? admin.CountSubmissionWarehouseIds : null)
                 : new EffectiveWarehousePermissions(id,modules.ToArray());
         },modules);
     }

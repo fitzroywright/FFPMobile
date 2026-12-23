@@ -52,7 +52,7 @@ public sealed class BridgeTests
     public async Task Test_admin_grants_are_application_specific_read_only_and_revocable(string resource,string module)
     {
         EffectiveWarehousePermissions? admin = new(XafUser,WarehouseModules.All.ToArray(),[3],[4],[4],[4],[4]);
-        var source=XafWarehouseAccess.ReadOnlyTest(new Dictionary<string,FfpManagerBinding> {
+        var source=XafWarehouseAccess.TestAccess(new Dictionary<string,FfpManagerBinding> {
             [Employee.AccountId]=new(Employee.DirectoryId,Employee.SubjectId,XafUser)
         }, (_,_)=>Task.FromResult<EffectiveWarehousePermissions?>(admin),resource);
         Assert.True(await source.IsReadyAsync(default));
@@ -63,7 +63,13 @@ public sealed class BridgeTests
         Assert.Empty(await source.CountAdditionWarehousesAsync(Employee,default));
         Assert.Equal(resource=="warehouse", (await source.InventoryWarehousesAsync(Employee,default)).Contains(3L));
         Assert.Equal(resource=="warehouse", (await source.CountDraftWarehousesAsync(Employee,default)).Contains(4L));
+        var team=XafWarehouseAccess.TestAccess(new Dictionary<string,FfpManagerBinding> {
+            [Employee.AccountId]=new(Employee.DirectoryId,Employee.SubjectId,XafUser)
+        }, (_,_)=>Task.FromResult<EffectiveWarehousePermissions?>(admin),resource,true);
+        Assert.Equal(resource=="warehouse",(await team.CountSubmissionWarehousesAsync(Employee,default)).Contains(4L));
+        Assert.Empty(await team.CountReturnWarehousesAsync(Employee,default));
         admin=null;
+        Assert.Empty(await team.CountSubmissionWarehousesAsync(Employee,default));
         Assert.False(await source.IsReadyAsync(default));
         Assert.Empty(await source.ResolveAsync(Employee,default));
         Assert.Null(await source.VerifiedUserAsync(Employee,default));

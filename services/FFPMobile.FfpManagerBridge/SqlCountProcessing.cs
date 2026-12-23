@@ -12,14 +12,15 @@ public sealed class CountDenied : Exception;
 
 public sealed partial class SqlCountProcessing(
     Func<CancellationToken,Task<string>> connection, IWarehousePermissionSource permissions,
-    bool localTest = false) : ICountProcessing
+    bool localTest = false, bool teamOnly = false) : ICountProcessing
 {
     private async Task<SqlConnection> OpenAsync(CancellationToken ct)
     {
         var options = new SqlConnectionStringBuilder(await connection(ct)) {
-            Encrypt = SqlConnectionEncryptOption.Mandatory, TrustServerCertificate = localTest,
+            Encrypt = SqlConnectionEncryptOption.Mandatory,
             ConnectTimeout = 5, ApplicationName = "FFP count history", Pooling = !localTest
         };
+        if (localTest) options.TrustServerCertificate = true;
         if (localTest && options.InitialCatalog != "FFP") throw new CountDenied();
         var db = new SqlConnection(options.ConnectionString);
         try
@@ -46,7 +47,15 @@ public sealed partial class SqlCountProcessing(
     {
         await using var db=await OpenAsync(ct);
         using var cmd=db.CreateCommand();
-        cmd.CommandText="""
+        cmd.CommandText=teamOnly ? """
+            SELECT CASE WHEN HAS_PERMS_BY_NAME('dbo.AcceptTeamCount','OBJECT','EXECUTE')=1
+                AND HAS_PERMS_BY_NAME('dbo.MobileTeamWork','OBJECT','SELECT')=1
+                AND HAS_PERMS_BY_NAME('dbo.MobileTeamLines','OBJECT','SELECT')=1
+                AND HAS_PERMS_BY_NAME('dbo.TeamCountReceipts','OBJECT','SELECT')=1
+                AND HAS_PERMS_BY_NAME('dbo.AcceptMobileCount','OBJECT','EXECUTE')=0
+                AND HAS_PERMS_BY_NAME('dbo.ReturnMobileCount','OBJECT','EXECUTE')=0
+                THEN 1 ELSE 0 END
+            """ : """
             SELECT CASE WHEN HAS_PERMS_BY_NAME('dbo.AcceptMobileCount','OBJECT','EXECUTE')=1
                 AND HAS_PERMS_BY_NAME('dbo.ReturnMobileCount','OBJECT','EXECUTE')=1
                 AND HAS_PERMS_BY_NAME('dbo.MobileCountStatus','OBJECT','SELECT')=1
@@ -62,7 +71,7 @@ public sealed partial class SqlCountProcessing(
 
     public async Task<CountWindow?> WindowAsync(CountActor actor,BlindSheet sheet,CancellationToken ct)
     {
-        if (sheet.Revision is null || !await Allowed(actor,sheet.Header.WarehouseId,ct)) return null;
+        if (teamOnly || sheet.Revision is null || !await Allowed(actor,sheet.Header.WarehouseId,ct)) return null;
         var state=(await StatesAsync([sheet.Header.WarehouseId],sheet.Header.Id,sheet.Header.DemoData,ct)).SingleOrDefault();
         if (state is null || state.Locked || state.Posted) throw new CountConflict();
         return new(state.Revision(sheet.Revision),(await permissions.CountAdditionWarehousesAsync(actor.Employee,ct))
@@ -106,7 +115,7 @@ public sealed partial class SqlCountProcessing(
     public async Task<CountReceipt> ProcessOnceAsync(CountActor actor,CountSubmission data,
         CountWrites writes,CancellationToken ct)
     {
-        if (!await Allowed(actor,data.WarehouseId,ct)) throw new CountDenied();
+        if (teamOnly || !await Allowed(actor,data.WarehouseId,ct)) throw new CountDenied();
         var canAdd=(await permissions.CountAdditionWarehousesAsync(actor.Employee,ct)).Contains(data.WarehouseId);
         await using var db=await OpenAsync(ct);
         await using var tx=(SqlTransaction)await db.BeginTransactionAsync(IsolationLevel.Serializable,ct);

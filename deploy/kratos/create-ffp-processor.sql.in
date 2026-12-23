@@ -1,0 +1,10 @@
+BEGIN TRANSACTION;
+CREATE LOGIN [FFPMobile_FFP_TeamProcessor] WITH PASSWORD='__GENERATED_PASSWORD__',CHECK_POLICY=ON,DEFAULT_DATABASE=[FFP];
+CREATE USER [FFPMobile_FFP_TeamProcessor] FOR LOGIN [FFPMobile_FFP_TeamProcessor];
+ALTER ROLE MobileCountProcessor ADD MEMBER [FFPMobile_FFP_TeamProcessor];
+DENY EXECUTE ON dbo.AcceptMobileCount TO [FFPMobile_FFP_TeamProcessor];
+DENY EXECUTE ON dbo.ReturnMobileCount TO [FFPMobile_FFP_TeamProcessor];
+EXECUTE AS USER='FFPMobile_FFP_TeamProcessor';
+__CHECK__
+REVERT;
+COMMIT;

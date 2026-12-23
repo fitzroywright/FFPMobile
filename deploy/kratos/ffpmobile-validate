@@ -20,8 +20,10 @@ try:
     test_admin=c["Kratos"].get("FfpTestXafAdministrators",False)
     check(type(test_admin) is bool,"Invalid XAF mode")
     if test_admin:
-        check(c["Kratos"]["Database"]=="FFP" and c["StockCount"]["EnableProcessing"] is False,
-              "Built-in evaluation requires read-only FFP")
+        stock=c["StockCount"]
+        team=stock.get("FfpTeamOnly") is True and stock.get("ConnectionSecret")=="ffpmobile-count-processor"
+        check(c["Kratos"]["Database"]=="FFP" and (stock["EnableProcessing"] is False or
+              (stock["EnableProcessing"] is True and team)), "Expected isolated FFP test configuration")
     erp=c["FfpManager"]
     check(not erp.get("DemoData") and not erp.get("UseXafAdministrativeRoles"),"Require operational XAF decisions")
     for a in (erp,erp["Applications"]["field-officers"],erp["Applications"]["security-post"]):

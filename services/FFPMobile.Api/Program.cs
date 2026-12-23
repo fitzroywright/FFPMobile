@@ -87,7 +87,7 @@ if (configuration.GetValue<bool>("StockCount:EnableProcessing"))
             ?? throw new InvalidOperationException("Missing FFP test connection");
         return KratosDeployment.Connection(await sp.GetRequiredService<ISecretProvider>().GetRequiredAsync(
             configuration["StockCount:ConnectionSecret"] ?? "ffpmobile-count-processor",ct),kratos,configuration["Kratos:Database"]);
-    },sp.GetRequiredService<IWarehousePermissionSource>(),localTest));
+    },sp.GetRequiredService<IWarehousePermissionSource>(),localTest,KratosDeployment.TeamTest(configuration)));
 }
 var erp = configuration.GetSection("FfpManager");
 var field = erp.GetSection($"Applications:{Protocol.FieldOfficers}");
@@ -128,7 +128,7 @@ IWarehousePermissionSource PermissionSource(IServiceProvider sp, IConfigurationS
             throw new InvalidOperationException("Each test application requires explicit identity bindings.");
         var testReader = sp.GetRequiredService<IInventoryReader>() as ManagerInventoryReader
             ?? throw new InvalidOperationException("A real FFP reader is required.");
-        return XafWarehouseAccess.ReadOnlyTest(bindings,testReader.ReadXafAdministratorAsync,resource);
+        return XafWarehouseAccess.TestAccess(bindings,testReader.ReadXafAdministratorAsync,resource,KratosDeployment.TeamTest(configuration));
     }
     if (!kratos && resource == "warehouse" && origin is null && section.GetValue<bool>("UseXafAdministrativeRoles"))
     {

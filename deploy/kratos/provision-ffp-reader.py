@@ -3,23 +3,26 @@
 import argparse, getpass, json, os, pathlib, re, secrets, ssl, subprocess, sys, tempfile, urllib.error, urllib.request
 
 HERE=pathlib.Path(__file__).resolve().parent
-LOGIN="FFPMobile_FFP_Reader"
-SECRET="secret/data/aegis/ffpmobile-test/ffpmobile-inventory-readonly"
+processor=sys.argv[1:2]==["--team-processor"]
+if processor:
+    sys.argv.pop(1)
+profile="processor" if processor else "reader"
+LOGIN="FFPMobile_FFP_TeamProcessor" if processor else "FFPMobile_FFP_Reader"
+SECRET="secret/data/aegis/ffpmobile-test/"+("ffpmobile-count-processor" if processor else "ffpmobile-inventory-readonly")
 BASE="https://openbao.ffpja.org/v1/"
 SQLCMD="/opt/mssql-tools18/bin/sqlcmd"
 SERVER="tcp:jmdb01.fftpj.local,1433"
-PREFIX="Server="+SERVER+";Database=FFP;Encrypt=True;TrustServerCertificate=False;User ID="+LOGIN+";Password="
+PREFIX="Server="+SERVER+";Database=FFP;Encrypt=True;TrustServerCertificate=True;User ID="+LOGIN+";Password="
 
 class NoRedirect(urllib.request.HTTPRedirectHandler):
     def redirect_request(self,*args):
         return None
 
-def provision_secret(token,trust_reader):
+def provision_secret(token):
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect(),
         urllib.request.HTTPSHandler(context=ssl.create_default_context()))
     password=secrets.token_hex(32)+"!fF7"
-    prefix=PREFIX.replace("TrustServerCertificate=False","TrustServerCertificate=True") if trust_reader else PREFIX
-    body=json.dumps({"options":{"cas":0},"data":{"value":prefix+password}}).encode()
+    body=json.dumps({"options":{"cas":0},"data":{"value":PREFIX+password}}).encode()
     req=urllib.request.Request(BASE+SECRET,data=body,headers={"X-Vault-Token":token,"Content-Type":"application/json"})
     try:
         with opener.open(req,timeout=15) as response:
@@ -29,15 +32,10 @@ def provision_secret(token,trust_reader):
         raise SystemExit("OpenBao rejected create-only secret write (HTTP %s). Check policy and existing key. SQL unchanged."%e.code)
     return password
 
-def sql(env,script,password=None,sensitive=False,diagnostic=False,trust_reader=False):
-    args=[SQLCMD,"-Nm","-S",SERVER,"-d","FFP","-l","8","-t","25","-b","-x","-W"]
-    if trust_reader:
-        args.append("-C")
-    if diagnostic:
-        if sensitive or password is not None or script!=(HERE/"reader-preflight.sql").read_text():
-            raise SystemExit("Certificate exception restricted to the preflight")
-        args.append("-C")
-        print("Read-only preflight with mandatory encryption and SQL certificate verification skipped once.")
+def sql(env,script,password=None,sensitive=False):
+
+    args=[SQLCMD,"-Nm","-I","-S",SERVER,"-d","FFP","-l","8","-t","25","-b","-x","-W"]
+    args.append("-C")
     if password is None:
         args+=["-E"]
     else:
@@ -54,41 +52,35 @@ def sql(env,script,password=None,sensitive=False,diagnostic=False,trust_reader=F
 def main():
     a=argparse.ArgumentParser()
     a.add_argument("--principal",default="FWright@FFTPJ.LOCAL")
-    mode=a.add_mutually_exclusive_group()
-    mode.add_argument("--create-reader",action="store_true")
-    mode.add_argument("--trust-ffp-test-once",action="store_true")
-    a.add_argument("--trust-ffp-test-reader",action="store_true",
-        help="Use encrypted SQL without certificate validation only for this FFP reader, including the stored connection.")
+    a.add_argument("--create-"+profile,dest="create_login",action="store_true")
     args=a.parse_args()
-    if args.trust_ffp_test_reader and not args.create_reader:
-        a.error("--trust-ffp-test-reader requires --create-reader")
-    trust=args.trust_ffp_test_reader
-    if trust:
-        print("FFP test only: encrypted SQL, server certificate verification skipped for provisioning and reader use.")
+    print("SQL encryption required. Server certificate trusted without validation.")
     if os.geteuid()==0 or not sys.stdin.isatty() or not re.fullmatch(r"[A-Za-z0-9_.-]+@FFTPJ\.LOCAL",args.principal):
         raise SystemExit("Use an interactive non-root account and a valid FFTPJ.LOCAL principal.")
     os.umask(0o077)
-    preflight=(HERE/"reader-preflight.sql").read_text()
-    template=(HERE/"create-ffp-reader.sql.in").read_text()
+    preflight=(HERE/(profile+"-preflight.sql")).read_text()
+    template=(HERE/("create-ffp-"+profile+".sql.in")).read_text()
+    if processor:
+        template=template.replace("__CHECK__",(HERE/"check-ffp-processor.sql").read_text())
     if template.count("__GENERATED_PASSWORD__")!=1:
         raise SystemExit("Invalid SQL template")
     with tempfile.TemporaryDirectory() as d:
         env={"HOME":d,"PATH":"/usr/bin:/bin","KRB5CCNAME":"FILE:"+d+"/ticket"}
         subprocess.run(["/usr/bin/kinit","-l","5m",args.principal],env=env,check=True)
         try:
-            sql(env,preflight,diagnostic=args.trust_ffp_test_once,trust_reader=trust)
-            if not args.create_reader:
+            sql(env,preflight)
+            if not args.create_login:
                 print("Preflight only. Nothing was created.")
                 return
-            token=getpass.getpass("OpenBao token with create permission on the test reader key (hidden): ").strip()
+            token=getpass.getpass("OpenBao token with create permission on the test "+profile+" key (hidden): ").strip()
             if not token:
                 raise SystemExit("Token required")
-            password=provision_secret(token,trust)
+            password=provision_secret(token)
             del token
-            print("New test reader secret saved. Creating SQL identity.")
-            sql(env,preflight+"\n"+template.replace("__GENERATED_PASSWORD__",password),sensitive=True,trust_reader=trust)
-            print("Reader created. Verifying dedicated login.")
-            sql(env,(HERE/"check-ffp-reader.sql").read_text(),password,trust_reader=trust)
+            print("New test "+profile+" secret saved. Creating SQL identity.")
+            sql(env,preflight+"\n"+template.replace("__GENERATED_PASSWORD__",password),sensitive=True)
+            print("Identity created. Verifying dedicated login.")
+            sql(env,(HERE/("check-ffp-"+profile+".sql")).read_text(),password)
         finally:
             subprocess.run(["/usr/bin/kdestroy"],env=env,check=False)
 
