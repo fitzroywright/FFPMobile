@@ -51,7 +51,16 @@ Increment only the selected app code and name in android/releases.properties.
 From PowerShell with Android Studio, SDK, verified SSH host keys and publishing access, run
 
     ./scripts/New-AndroidRelease.ps1 -App warehouse -Notes 'Describe this update'
-    ./scripts/Publish-AndroidRelease.ps1 -App warehouse -Code 3 -UserName USER
+    ./scripts/Publish-AndroidRelease.ps1 -App warehouse -Code 3 -UserName USER -StageOnly
+
+Keep the printed private staging directory for approval. The check compares the signed package,
+version and file digest against the pinned certificate and existing feed. To repeat it, enter the
+staged directory on Kratos and run the command for that application.
+
+    python3 -I publish.py . --check org.ffp.mobile.warehouse 3
+
+After approval, running python3 -I publish.py . from that same directory activates that one app.
+Omitting -StageOnly from the PowerShell command also publishes immediately.
 
 Substitute the actual code. Artifacts are under artifacts/releases/<package>/<code>.
 Each latest.signed contains Base64 UTF-8 JSON and a Base64 RSA SHA-256 signature separated by a dot.

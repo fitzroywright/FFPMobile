@@ -19,6 +19,7 @@ if (!$env:ANDROID_HOME) { $env:ANDROID_HOME="$env:LOCALAPPDATA\Android\Sdk" }
 $tools=Get-ChildItem "$env:ANDROID_HOME\build-tools" -Directory |
     Where-Object { $_.Name -match '^\d+\.\d+\.\d+$' } | Sort-Object {[version]$_.Name} -Descending | Select-Object -First 1
 if (!$tools) { throw 'Install Android SDK build-tools.' }
+$env:Path="$env:JAVA_HOME\bin;$($tools.FullName);$env:Path"
 $signer=Join-Path $tools.FullName 'apksigner.bat'
 $keys=Join-Path $env:LOCALAPPDATA 'FFPMobile\Signing'
 $store=Join-Path $keys "$pkg.p12"

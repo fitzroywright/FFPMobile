@@ -31,6 +31,23 @@ def verify(folder, manifest):
     require(re.fullmatch("[0-9a-f]{64}",release["sha256"]), "Invalid digest")
     return release
 
+def check_stage(folder,expected,code):
+    require(folder.stat().st_mode & 0o077 == 0,"Staging directory must be private")
+    release=verify(folder,(folder/"latest.signed").read_bytes())
+    require(release["package"]==expected and release["versionCode"]==code,"Wrong application or version")
+    feed=ROOT/"updates"/expected/"stable"
+    latest=feed/"latest.signed"
+    if latest.exists():
+        prior=verify(folder,latest.read_bytes())
+        require(prior["package"]==expected and code>prior["versionCode"],"Expected a newer release")
+    require(not (ROOT/"history"/expected/f"{code}.signed").exists(),"Version already archived")
+    digest=release["sha256"]
+    apk=folder/f"{code}-{digest}.apk"
+    require(apk.stat().st_size==release["bytes"] and 0<release["bytes"]<=512*1024*1024,"Size mismatch")
+    with apk.open("rb") as contents:
+        require(hashlib.file_digest(contents,"sha256").hexdigest()==digest,"Hash mismatch")
+    print("Verified",expected,code,release["versionName"],release["bytes"],digest)
+
 def publish(folder):
     signed=(folder/"latest.signed").read_bytes()
     release=verify(folder,signed)
@@ -69,4 +86,9 @@ def publish(folder):
 
 if __name__ == "__main__":
     os.umask(0o022)
-    publish(pathlib.Path(sys.argv[1]))
+    if len(sys.argv)==5 and sys.argv[2]=="--check":
+        check_stage(pathlib.Path(sys.argv[1]),sys.argv[3],int(sys.argv[4]))
+    elif len(sys.argv)==2:
+        publish(pathlib.Path(sys.argv[1]))
+    else:
+        sys.exit("Expected directory and optional --check PACKAGE CODE")

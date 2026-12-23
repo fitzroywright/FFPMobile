@@ -36,7 +36,6 @@ internal class UpdateModel(app: Application) : AndroidViewModel(app) {
     private val installed=UpdatePolicy.installed(app)
     private var busy by mutableStateOf(false)
     private var dismissed=0L
-    private var lastCheck=0L
     private var lastAttempt=0L
     private var waitingPermission=false
     private var release by mutableStateOf<Release?>(null)
@@ -52,8 +51,6 @@ internal class UpdateModel(app: Application) : AndroidViewModel(app) {
     fun foreground(force:Boolean=false) {
         if (busy) return
         val now=System.currentTimeMillis()
-        if (!force && !mandatory && now-lastCheck in 0 until CHECK_INTERVAL) return
-        lastCheck=now
         val target=prefs.getLong("target",0)
         if (target>0 && installed>=target) {
             prefs.edit().remove("session").remove("target").remove("failure").apply()
@@ -158,8 +155,7 @@ internal class UpdateModel(app: Application) : AndroidViewModel(app) {
         val owner=LocalLifecycleOwner.current
         LaunchedEffect(owner) {
             owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
-                launch { foreground(); awaitCancellation() }
-                launch { InstallResult.result.collect { foreground(force=true) } }
+                launch { InstallResult.result.collect { foreground() } }
                 launch { InstallResult.confirmation.collect { approval ->
                     if(approval!=null && InstallResult.confirmation.compareAndSet(approval,null)) {
                         try { context.startActivity(approval) }

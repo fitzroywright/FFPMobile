@@ -3,7 +3,8 @@
 param(
     [Parameter(Mandatory)][ValidateSet('warehouse','fieldofficers','security')][string]$App,
     [Parameter(Mandatory)][ValidateRange(1,2100000000)][int]$Code,
-    [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_.@-]+$')][string]$UserName
+    [Parameter(Mandatory)][ValidatePattern('^[a-zA-Z0-9_.@-]+$')][string]$UserName,
+    [switch]$StageOnly
 )
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
@@ -26,4 +27,6 @@ Send-Artifact $apk[0].FullName $apk[0].Name
 Send-Artifact (Join-Path $folder 'latest.signed') 'latest.signed'
 Send-Artifact (Join-Path $env:LOCALAPPDATA "FFPMobile\Signing\$pkg.p12.cer") 'signer.cer'
 Send-Artifact (Join-Path $root 'deploy\updates\publish.py') 'publish.py'
-Invoke-KratosUpdate "python3 $remote/publish.py $remote"
+Invoke-KratosUpdate "python3 -I $remote/publish.py $remote --check $pkg $Code"
+Write-Host "Private stage: $remote"
+if (!$StageOnly) { Invoke-KratosUpdate "python3 -I $remote/publish.py $remote" }
