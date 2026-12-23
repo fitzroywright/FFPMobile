@@ -143,3 +143,18 @@ XAF administrative role and eligible warehouses. Unbound and restricted users ar
 denied. Count processing remains disabled. Before any full-service rollout disable
 the test setting and configure the approved external evaluator for all three apps.
 Never reuse the test reader for FFPJM.
+
+### Directory identifier format
+
+For both the default naming context and the user, read the binary LDAP objectGUID
+property and construct a .NET Guid from the byte array. For example, use
+`[guid]::new([byte[]]$entry.Properties["objectGUID"][0]).ToString("D")` on a DirectorySearcher
+result. Never insert hyphens into an ADSI native hexadecimal identifier. Its first three
+fields are byte reversed relative to the canonical GUID string.
+
+For a confirmed initial FFP test domain byte-order error only, run
+`sudo python3 -I repair-directory-guid.py LOGIN VERIFIED_DOMAIN_GUID VERIFIED_SUBJECT_GUID`
+from the staged kratos folder. It backs up the mobile settings and accounts under /root,
+checks the subject and active admin binding, updates the scope and three application
+mappings, invalidates prior sessions on change and restarts only FFP Mobile.
+It never grants device approval. Run the separate approval helper afterward.
