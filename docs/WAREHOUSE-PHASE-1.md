@@ -56,7 +56,7 @@ Use the admin commands below from the approved management network. curl prompts 
 
 ```powershell
 curl.exe --fail-with-body --user $adminSamAccountName https://mobile-api.ffpja.org/api/admin/devices
-curl.exe --fail-with-body --user $adminSamAccountName -X PUT "https://mobile-api.ffpja.org/api/admin/devices/$installationId/status/Approved"
+curl.exe --fail-with-body --user $adminSamAccountName -X PUT -H "Content-Length: 0" "https://mobile-api.ffpja.org/api/admin/devices/$installationId/status/Approved"
 ```
 
 ## FFP Manager permission commissioning

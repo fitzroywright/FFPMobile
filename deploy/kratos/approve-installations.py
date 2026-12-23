@@ -33,11 +33,12 @@ def main():
     def request(path="",method="GET"):
         result=subprocess.run(["curl","-q","--noproxy","*","--resolve","mobile-api.ffpja.org:443:127.0.0.1",
             "--silent","--show-error","--max-time","25","--header","@-","--request",method,
+            *(["--header","Content-Length: 0"] if method=="PUT" else []),
             "--write-out","\\n%{http_code}","https://mobile-api.ffpja.org/api/admin/devices"+path],
             input="Authorization: Basic "+header+"\n",capture_output=True,text=True,timeout=30)
         body,_,code=result.stdout.rpartition("\n")
         require(result.returncode==0 and code==("200" if method=="GET" else "204"),
-                "Admin API HTTP "+code+". Stopped. Check administrator access or retry after rate limiting.")
+                "Admin API "+method+" HTTP "+code+". "+{"400":"Request rejected before approval. Check method, length and status.","403":"Administrator access denied.","429":"Wait one minute before retrying.","409":"Status changed. Refresh the list."}.get(code,"Check Bridge availability." ))
         return json.loads(body) if method=="GET" else None
     actions=plan(request(),targets)
     for app,key in actions:
